@@ -25,6 +25,12 @@
 
 #define MHZ_PWM 3
 
+#define UP_BUTTON_GPIO  10
+#define DWN_BUTTON_GPIO 11
+#define LFT_BUTTON_GPIO 25
+#define RHT_BUTTON_GPIO 12
+#define MID_BUTTON_GPIO 8
+
 #define portTICK_RATE_MS portTICK_PERIOD_MS
 #define portTICK_PERIOD_MS              ((TickType_t) (1000 / configTICK_RATE_HZ))
 /* Attribute values in ZCL string format
