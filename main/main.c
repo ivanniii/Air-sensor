@@ -215,7 +215,7 @@ void update_attribute()
             ESP_LOGI(TAG, "CO2 status: 0x%X", state_CO2);
         }
 
-        vTaskDelay(5000 / portTICK_PERIOD_MS);
+        vTaskDelay(10000 / portTICK_PERIOD_MS);
     }
 }
 
@@ -267,7 +267,7 @@ static esp_zb_ep_list_t *custom_ep_list_()
     esp_zb_endpoint_config_t endpoint_config = {
         .endpoint =  HA_ESP_SENSOR_ENDPOINT,
         .app_profile_id = ESP_ZB_AF_HA_PROFILE_ID,
-        .app_device_id = ESP_ZB_HA_CUSTOM_ATTR_DEVICE_ID ,
+        .app_device_id =  ESP_ZB_HA_CUSTOM_ATTR_DEVICE_ID ,
         
         .app_device_version = 0};
     ESP_ERROR_CHECK( esp_zb_ep_list_add_ep(ep_list, custom_claster_list_create(), endpoint_config));
@@ -280,13 +280,22 @@ static esp_zb_ep_list_t *custom_ep_list_()
 
 void zigbee_main()
 {
-    do{
-vTaskDelay(pdMS_TO_TICKS(1));
-    }while(xSemaphoreTake(Semaphore_PTH, 10)==0 &&xSemaphoreTake(Semaphore_CO2, 10)==0);
-    esp_zb_cfg_t zb_nwk_cfg = ESP_ZB_ZED_CONFIG();
+    while (xSemaphoreTake(Semaphore_PTH, portMAX_DELAY) != pdPASS){vTaskDelay(100);}
+    while (xSemaphoreTake(Semaphore_CO2, portMAX_DELAY) != pdPASS){vTaskDelay(100);}
+     esp_zb_cfg_t zb_nwk_cfg = ESP_ZB_ZED_CONFIG();
+    esp_err_t err;
     esp_zb_init(&zb_nwk_cfg);
-    esp_zb_ep_list_t *esp_zb_sensor_ep=custom_ep_list_();
-    esp_zb_device_register(esp_zb_sensor_ep);
+    esp_zb_ep_list_t *esp_zb_sensor_ep = custom_ep_list_();
+    if (!esp_zb_sensor_ep) {
+        ESP_LOGE(TAG, "Endpoint creation failed");
+        return;
+    }
+
+    err = esp_zb_device_register(esp_zb_sensor_ep);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Device registration failed: %s", esp_err_to_name(err));
+        return;
+    }
 // esp_zb_zcl_reporting_info_t reporting_info = {
 //     .direction = ESP_ZB_ZCL_CMD_DIRECTION_TO_SRV,
 //     .ep = HA_ESP_SENSOR_ENDPOINT,
@@ -300,9 +309,11 @@ vTaskDelay(pdMS_TO_TICKS(1));
 // esp_zb_zcl_update_reporting_info(&reporting_info);
 
     esp_zb_set_primary_network_channel_set(ESP_ZB_PRIMARY_CHANNEL_MASK);
-    xTaskCreate(update_attribute, "Update_attribute_value", 4096, NULL, 1, NULL);
-    ESP_ERROR_CHECK(esp_zb_start(false));
+   
+    ESP_ERROR_CHECK(esp_zb_start(true));
+   xTaskCreate(update_attribute, "Update_attribute_value", 4096, NULL, 8, NULL);
     esp_zb_stack_main_loop();
+ 
 }
 
 
