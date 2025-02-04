@@ -89,7 +89,10 @@
         "span": "c",
         "sstream": "c",
         "stop_token": "c",
-        "variant": "c"
+        "variant": "c",
+        "cstddef": "cpp",
+        "iot_button.h": "c",
+        "charcter.h": "c"
     },
     "idf.flashType": "UART"
 }

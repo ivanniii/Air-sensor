@@ -169,3 +169,25 @@ static void LCD_pulseEnable(uint8_t data)
     i2c_master_transmit(dev_handle, &buf, 1, 2000 / portTICK_PERIOD_MS);
     ets_delay_us(500);
 }
+
+void LCD_createCustomChar(uint8_t num, const uint8_t *data) {
+    if (num >= 8) {
+        ESP_LOGE(tag, "Custom character number must be 0-7");
+        return;
+    }
+    // Устанавливаем адрес CGRAM (0x40 | (num * 8))
+    LCD_writeByte(0x40 | (num << 3), LCD_COMMAND);
+    
+    // Записываем 8 байт данных символа
+    for (int i = 0; i < 8; i++) {
+        LCD_writeByte(data[i], LCD_WRITE);
+    }
+}
+void LCD_writeCustomChar(uint8_t num) {
+    if (num >= 8) {
+        ESP_LOGE(tag, "Custom character number must be 0-7");
+        return;
+    }
+    // Отправляем код символа (0x00-0x07 соответствует пользовательским символам 0-7)
+    LCD_writeByte(num, LCD_WRITE);
+}

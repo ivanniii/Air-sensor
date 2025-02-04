@@ -44,6 +44,7 @@
 #include "temp_sensor_driver.h"
 
 #include "air_sensor.h"
+#include "charcter.h"
 
 #include "driver/i2c_master.h"
 #include "rtci2c/rtci2c.h"
@@ -73,6 +74,7 @@ i2c_lowlevel_config HW_84_config = {0};
 bmx280_t* bmx280 = NULL;
 int raw;
 SemaphoreHandle_t Semaphore_CO2,Semaphore_PTH;
+QueueHandle_t QueueSinglePressButton, QueueLongPressButton;
 
 struct indications
 {
@@ -353,6 +355,7 @@ while(1){
 }
 
 
+
 void print_data(){
   while(1){
      
@@ -367,45 +370,199 @@ void print_data(){
   }
 }
 
+void write_lcd(int numbery, int columny, int liney)
+{
+  LCD_setCursor(columny,liney);
+ LCD_writeCustomChar(numbery);
+}
 
+void print_0(int x){
+write_lcd(0,x,0);//0
+write_lcd(2,x+1,0);
+write_lcd(1,x+2,0);
+write_lcd(6,x,1);
+write_lcd(6,x+2,1);
+write_lcd(6,x,2);
+write_lcd(6,x+2,2);
+write_lcd(3,x,3);
+write_lcd(5,x+1,3);
+write_lcd(4,x+2,3);
+}
 
+void print_1(int x){
+write_lcd(4,x,0);//1
+write_lcd(6,x+1,0);
+write_lcd(6,x+1,1);
+write_lcd(6,x+1,2);
+write_lcd(6,x+1,3);
+write_lcd(5,x,3);
+write_lcd(5,x+2,3);
+}
+
+void print_2(int x){
+write_lcd(0,x,0);//2
+write_lcd(2,x+1,0);
+write_lcd(1,x+2,0);
+write_lcd(5,x+1,1);
+write_lcd(4,x+2,1);
+write_lcd(0,x,2);
+write_lcd(3,x,3);
+write_lcd(5,x+1,3);
+write_lcd(7,x+2,3);
+}
+
+void print_3(int x){
+write_lcd(0,x,0);//3
+write_lcd(2,x+1,0);
+write_lcd(1,x+2,0);
+write_lcd(5,x+1,1);
+write_lcd(4,x+2,1);
+write_lcd(1,x+2,2);
+write_lcd(3,x,3);
+write_lcd(5,x+1,3);
+write_lcd(4,x+2,3);
+}
+
+void print_4(int x){
+write_lcd(6,x,0);//4
+write_lcd(6,x+2,0);
+write_lcd(3,x,1);
+write_lcd(5,x+1,1);
+write_lcd(6,x+2,1);
+write_lcd(6,x+2,2);
+write_lcd(6,x+2,3);
+}
+
+void print_5(int x){
+write_lcd(0,x,0);//5
+write_lcd(2,x+1,0);
+write_lcd(2,x+2,0);
+write_lcd(6,x,1);
+write_lcd(2,x,2);
+write_lcd(2,x+1,2);
+write_lcd(1,x+2,2);
+write_lcd(5,x,3);
+write_lcd(5,x+1,3);
+write_lcd(4,x+2,3);
+}
+
+void print_6(int x){
+write_lcd(0,x,0);//6
+write_lcd(2,x+1,0);
+write_lcd(2,x+2,0);
+write_lcd(6,x,1);
+write_lcd(6,x,2);
+write_lcd(2,x+1,2);
+write_lcd(1,x+2,2);
+write_lcd(3,x,3);
+write_lcd(5,x+1,3);
+write_lcd(4,x+2,3);
+}
+
+void print_7(int x){
+write_lcd(4,x,0);//7
+write_lcd(2,x+1,0);
+write_lcd(1,x+2,0);
+write_lcd(6,x+2,1);
+write_lcd(6,x+2,2);
+write_lcd(6,x+2,3);
+}
+
+void print_8(int x){
+write_lcd(0,x,0);//8
+write_lcd(2,x+1,0);
+write_lcd(1,x+2,0);
+write_lcd(3,x,1);
+write_lcd(5,x+1,1);
+write_lcd(4,x+2,1);
+write_lcd(0,x,2);
+write_lcd(2,x+1,2);
+write_lcd(1,x+2,2);
+write_lcd(3,x,3);
+write_lcd(5,x+1,3);
+write_lcd(4,x+2,3);
+}
+
+void print_9(int x){
+write_lcd(0,x,0);//9
+write_lcd(2,x+1,0);
+write_lcd(1,x+2,0);
+write_lcd(3,x,1);
+write_lcd(5,x+1,1);
+write_lcd(6,x+2,1);
+write_lcd(6,x+2,2);
+write_lcd(3,x,3);
+write_lcd(5,x+1,3);
+write_lcd(4,x+2,3);
+}
+
+void print_number(int number, int column, int line)
+{
+  int _column = column;
+  int _line = line;
+  int _number = number;
+  int ui[10];
+  int z = 0;
+  if(_number==0)
+  {
+  print_0(_column -3);
+  }
+  while (_number > 0)
+  {
+    ui[z] = _number % 10;
+    _number /= 10;
+    z++;
+   
+  }
+  
+  for (int i = z - 1; i >= 0; i--)
+  {
+    
+    switch (ui[i])
+    {
+    case 0:
+     print_0(_column - i*3);
+      break;
+    case 1:
+    print_1(_column - i*3);
+      break;
+    case 2:
+      print_2(_column - i*3);
+      break;
+    case 3:
+      print_3(_column - i*3);
+      break;
+    case 4:
+     print_4(_column - i*3);
+      break;
+    case 5:
+      print_5(_column - i*3);
+      break;
+    case 6:
+     print_6(_column - i*3);
+      break;
+    case 7:
+     print_7(_column - i*3);
+      break;
+    case 8:
+      print_8(_column - i*3);
+      break;
+    case 9:
+      print_9(_column - i*3);
+      break;
+    }
+  }
+}
 
 void LCD_DemoTask(void *param)
 {
   char txtBuf[8];
   while (true)
   {
-    int row = 0, col = 0;
-    LCD_home();
-    LCD_clearScreen();
-    LCD_writeStr("----- 20x4 LCD -----");
-    LCD_setCursor(0, 1);
-    LCD_writeStr("LCD Library Demo");
-    LCD_setCursor(12, 3);
-    LCD_writeStr("Time: ");
-    for (int i = 10; i >= 0; i--)
-    {
-      LCD_setCursor(18, 3);
-      LCD_writeStr(txtBuf);
-      vTaskDelay(1000 / portTICK_RATE_MS);
-    }
-
-    for (int i = 0; i < 80; i++)
-    {
-      LCD_clearScreen();
-      LCD_setCursor(col, row);
-      LCD_writeChar('*');
-
-      if (i >= 19)
-      {
-        row = (i + 1) / 20;
-      }
-      if (col++ >= 19)
-      {
-        col = 0;
-      }
-
-      vTaskDelay(50 / portTICK_RATE_MS);
+    for(int i=0;i<100;i++){
+  LCD_clearScreen();
+ print_number(i,9,0);
+     vTaskDelay(100);
     }
   }
 }
@@ -505,11 +662,15 @@ static void button_single_click_cb(void *arg,void *usr_data)
     int i;
     i=usr_data;
     ESP_LOGI(TAG, "BUTTON_SINGLE_CLICK %u",i);
+    xQueueSendFromISR(QueueSinglePressButton, &i,1);
 }
 
-static void UTTON_LONG_PRESS_HOLD_cb(void *arg,void *usr_data)
+static void BUTTON_LONG_PRESS_HOLD_cb(void *arg,void *usr_data)
 {
-    ESP_LOGI(TAG, "BUTTON_LONG_PRESS_HOLD");
+    int i;
+    i=usr_data;
+    ESP_LOGI(TAG, "BUTTON_LONG_PRESS_HOLD %u",i);
+    xQueueSendFromISR(QueueLongPressButton, &i,1);
 }
 
 
@@ -621,10 +782,27 @@ iot_button_register_cb(gpio_btn_LFT, BUTTON_SINGLE_CLICK, button_single_click_cb
 iot_button_register_cb(gpio_btn_RHT, BUTTON_SINGLE_CLICK, button_single_click_cb,4);
 iot_button_register_cb(gpio_btn_MID, BUTTON_SINGLE_CLICK, button_single_click_cb,5);
 
+iot_button_register_cb(gpio_btn_UP, BUTTON_LONG_PRESS_HOLD,BUTTON_LONG_PRESS_HOLD_cb,1);
+iot_button_register_cb(gpio_btn_DWN,BUTTON_LONG_PRESS_HOLD,BUTTON_LONG_PRESS_HOLD_cb,2);
+iot_button_register_cb(gpio_btn_LFT,BUTTON_LONG_PRESS_HOLD,BUTTON_LONG_PRESS_HOLD_cb,3);
+iot_button_register_cb(gpio_btn_RHT,BUTTON_LONG_PRESS_HOLD,BUTTON_LONG_PRESS_HOLD_cb,4);
+iot_button_register_cb(gpio_btn_MID,BUTTON_LONG_PRESS_START,BUTTON_LONG_PRESS_HOLD_cb,5);
+
+
  Semaphore_CO2 = xSemaphoreCreateBinary();
  Semaphore_PTH = xSemaphoreCreateBinary();
+QueueSinglePressButton = xQueueCreate( 5, sizeof( int ) );
+QueueLongPressButton = xQueueCreate( 5, sizeof( int ) );
 
 esp_zb_set_trace_level_mask(ESP_ZB_TRACE_LEVEL_DEBUG,ESP_ZB_TRACE_SUBSYSTEM_ZBDIRECT);
+ LCD_createCustomChar(0,customChar0);
+ LCD_createCustomChar(1,customChar1);
+ LCD_createCustomChar(2,customChar2);
+ LCD_createCustomChar(3,customChar3);
+ LCD_createCustomChar(4,customChar4);
+ LCD_createCustomChar(5,customChar5);
+ LCD_createCustomChar(6,customChar6);
+ LCD_createCustomChar(7,customChar7);
 
 xTaskCreate(&LCD_DemoTask, "LCD", 2048, NULL, 2, NULL);
 xTaskCreate(HW_84, "HW_84", 8192, NULL, 3, NULL);
