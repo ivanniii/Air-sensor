@@ -85,10 +85,27 @@ struct indications
 };      
 struct flags
 {
- bool CO2_value,tempurature,pressure,humidity;
+ bool MenuMod;
 };        
+
+struct Menu
+{
+ int partQuanity;
+ int StartTime;
+ int EmdTime;
+ bool WorkNight;
+ bool NightDispOn;
+ int freqZigbee;
+ int freqDisp;
+ bool cooler;
+ int freqCooler;
+};
 struct indications meanings;  
 struct flags Flags;  
+struct Menu menu={
+ .partQuanity=9,
+    
+};
 #define TXD_PIN (GPIO_NUM_5)
 #define RXD_PIN (GPIO_NUM_4)
 static const int RX_BUF_SIZE = 1024;
@@ -554,15 +571,19 @@ void print_number(int number, int column, int line)
   }
 }
 
-void LCD_DemoTask(void *param)
+void LCD_MenuTask(void *param)
 {
-  char txtBuf[8];
+int LongPress;
   while (true)
   {
-    for(int i=0;i<100;i++){
-  LCD_clearScreen();
- print_number(i,9,0);
-     vTaskDelay(100);
+    xQueueReceive(QueueLongPressButton,LongPress,1);
+    if(LongPress==5)
+    {
+    Flags.MenuMod=1;
+    }
+    if(Flags.MenuMod==1)
+    {
+
     }
   }
 }
@@ -804,7 +825,7 @@ esp_zb_set_trace_level_mask(ESP_ZB_TRACE_LEVEL_DEBUG,ESP_ZB_TRACE_SUBSYSTEM_ZBDI
  LCD_createCustomChar(6,customChar6);
  LCD_createCustomChar(7,customChar7);
 
-xTaskCreate(&LCD_DemoTask, "LCD", 2048, NULL, 2, NULL);
+xTaskCreate(LCD_MenuTask, "LCD", 2048, NULL, 2, NULL);
 xTaskCreate(HW_84, "HW_84", 8192, NULL, 3, NULL);
 xTaskCreate(bmp280, "BME280", 2048, NULL, 4, NULL);
 xTaskCreate(tx_mhz, "tx_mhz", 8192, NULL, 5, NULL);
