@@ -150,7 +150,7 @@ static uint16_t zb_humidity_to_s16(float humidity)
 static float zb_co2_to_s16(int co2)
 {
      int int_value = co2; // Пример исходного целого числа
-    float float_value; 
+    float float_value=0; 
 
     // 1. Преобразование int -> float
     float_value = (float)int_value; 
@@ -358,7 +358,7 @@ void zigbee_main()
 
     esp_zb_set_primary_network_channel_set(ESP_ZB_PRIMARY_CHANNEL_MASK);
    
-    ESP_ERROR_CHECK(esp_zb_start(false));
+    ESP_ERROR_CHECK(esp_zb_start(true));
     esp_zb_stack_main_loop();
  
 }
