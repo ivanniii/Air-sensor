@@ -147,9 +147,24 @@ static uint16_t zb_humidity_to_s16(float humidity)
     return (uint16_t)(measured_value);
 }
 
-static uint16_t zb_co2_to_s16(int co2)
+static float zb_co2_to_s16(int co2)
 {
-    return (uint16_t)(co2 );
+     int int_value = co2; // Пример исходного целого числа
+    float float_value; 
+
+    // 1. Преобразование int -> float
+    float_value = (float)int_value; 
+
+    // 2. Деление на 1000 (в float)
+    float_value = float_value / 1000000.0f; 
+
+    // 3. Преобразование float -> double
+    
+
+    // 4. Деление на 1000 (в double)
+ 
+    ESP_LOGI(TAG,"CO2___: %.10f  ", float_value );
+    return (float_value  );
 }
 
 void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
@@ -215,8 +230,8 @@ void update_attribute()
         int16_t temp_ = zb_temperature_to_s16(meanings.tempurature);
         int16_t pres_ = zb_pressure_to_s16(meanings.pressure);
         uint16_t hum_ = zb_humidity_to_s16(meanings.humidity);
-        uint16_t co2_ = zb_co2_to_s16(meanings.CO2_value);
-        ESP_LOGI(TAG,"CO2: %u  ", co2_ );
+        float co2_ = zb_co2_to_s16(meanings.CO2_value);
+        ESP_LOGI(TAG,"CO2: %.10f  ", co2_ );
         ESP_LOGI(TAG,"HUMIDITY: %u  ", hum_ );
         if(xSemaphoreTake(Semaphore_PTH, 10)){
             esp_zb_zcl_status_t state_tmp = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_TEMP_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_TEMP_MEASUREMENT_VALUE_ID, &temp_, false);
@@ -230,7 +245,7 @@ void update_attribute()
         }
 
         if(xSemaphoreTake(Semaphore_CO2, 10)){
-            esp_zb_zcl_status_t state_CO2 = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_CARBON_DIOXIDE_MEASUREMENT_MEASURED_VALUE_ID, (uint16_t*)&co2_, false);
+            esp_zb_zcl_status_t state_CO2 = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_CARBON_DIOXIDE_MEASUREMENT_MEASURED_VALUE_ID, &co2_, false);
             ESP_LOGI(TAG, "CO2 status: 0x%X", state_CO2);
         }
 
@@ -243,39 +258,55 @@ static esp_zb_cluster_list_t *custom_claster_list_create()
     int16_t temp_ = zb_temperature_to_s16(meanings.tempurature);
         int16_t pres_ = zb_pressure_to_s16(meanings.pressure);
         uint16_t hum_ = zb_humidity_to_s16(meanings.humidity);
-        uint16_t co2_ = zb_co2_to_s16(meanings.CO2_value);
-    uint16_t undefined_value;
-    undefined_value = 0x8000;
+        double co2_ = zb_co2_to_s16(meanings.CO2_value);
+
+// esp_zb_basic_cluster_cfg_t basic_cluster_cfg = {
+//     .zcl_version= ,                      /*!<  ZCL version */
+//     .power_source=,                      /*!<  The sources of power available to the device */
+// }
+
     esp_zb_cluster_list_t *cluster_list = esp_zb_zcl_cluster_list_create();
     esp_zb_attribute_list_t *esp_zb_basic_cluster = esp_zb_zcl_attr_list_create(ESP_ZB_ZCL_CLUSTER_ID_BASIC);
     ESP_ERROR_CHECK(esp_zb_basic_cluster_add_attr(esp_zb_basic_cluster, ESP_ZB_ZCL_ATTR_BASIC_MANUFACTURER_NAME_ID, MANUFACTURER_NAME));
     ESP_ERROR_CHECK(esp_zb_basic_cluster_add_attr(esp_zb_basic_cluster, ESP_ZB_ZCL_ATTR_BASIC_MODEL_IDENTIFIER_ID,MODEL_IDENTIFIER));
 
-    esp_zb_attribute_list_t *temp_cluster = esp_zb_zcl_attr_list_create(ESP_ZB_ZCL_CLUSTER_ID_TEMP_MEASUREMENT);
-   ESP_ERROR_CHECK( esp_zb_temperature_meas_cluster_add_attr(temp_cluster,ESP_ZB_ZCL_ATTR_TEMP_MEASUREMENT_MIN_VALUE_ID,  &undefined_value ));
-   ESP_ERROR_CHECK( esp_zb_temperature_meas_cluster_add_attr(temp_cluster,ESP_ZB_ZCL_ATTR_TEMP_MEASUREMENT_MAX_VALUE_ID,  &undefined_value ));
-   ESP_ERROR_CHECK( esp_zb_temperature_meas_cluster_add_attr(temp_cluster,ESP_ZB_ZCL_ATTR_TEMP_MEASUREMENT_VALUE_ID,  &temp_));
 
-    esp_zb_attribute_list_t *humid_cluster = esp_zb_zcl_attr_list_create(ESP_ZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT);
-   ESP_ERROR_CHECK( esp_zb_humidity_meas_cluster_add_attr(humid_cluster,ESP_ZB_ZCL_ATTR_REL_HUMIDITY_MEASUREMENT_MIN_VALUE_ID,&undefined_value  ));
-    ESP_ERROR_CHECK(esp_zb_humidity_meas_cluster_add_attr(humid_cluster,ESP_ZB_ZCL_ATTR_REL_HUMIDITY_MEASUREMENT_MAX_VALUE_ID,&undefined_value  ));
-    ESP_ERROR_CHECK(esp_zb_humidity_meas_cluster_add_attr(humid_cluster,ESP_ZB_ZCL_ATTR_REL_HUMIDITY_MEASUREMENT_VALUE_ID,&hum_ ));
-
-    esp_zb_attribute_list_t *pressure_cluster = esp_zb_zcl_attr_list_create(ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT);
-    ESP_ERROR_CHECK(esp_zb_pressure_meas_cluster_add_attr(pressure_cluster,ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_MIN_VALUE_ID,&undefined_value  ));
-    ESP_ERROR_CHECK(esp_zb_pressure_meas_cluster_add_attr(pressure_cluster,ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_MAX_VALUE_ID,&undefined_value  ));
-    ESP_ERROR_CHECK(esp_zb_pressure_meas_cluster_add_attr(pressure_cluster, ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_VALUE_ID,&pres_ ));
-
-    esp_zb_attribute_list_t *carbon_dioxide_cluster = esp_zb_zcl_attr_list_create(ESP_ZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT);
-    ESP_ERROR_CHECK(esp_zb_carbon_dioxide_measurement_cluster_add_attr(carbon_dioxide_cluster,ESP_ZB_ZCL_ATTR_CARBON_DIOXIDE_MEASUREMENT_MIN_MEASURED_VALUE_ID,&undefined_value  ));
-    ESP_ERROR_CHECK(esp_zb_carbon_dioxide_measurement_cluster_add_attr(carbon_dioxide_cluster,ESP_ZB_ZCL_ATTR_CARBON_DIOXIDE_MEASUREMENT_MAX_MEASURED_VALUE_ID,&undefined_value  ));
-    ESP_ERROR_CHECK(esp_zb_carbon_dioxide_measurement_cluster_add_attr(carbon_dioxide_cluster,ESP_ZB_ZCL_ATTR_CARBON_DIOXIDE_MEASUREMENT_MEASURED_VALUE_ID,(uint16_t*)&co2_  ));
+    esp_zb_humidity_meas_cluster_cfg_t humidity_cluster_cfg = {
+        .measured_value = hum_,
+        .min_value = ESP_ZB_ZCL_REL_HUMIDITY_MEASUREMENT_MIN_MEASURED_VALUE_MINIMUM,
+        .max_value =ESP_ZB_ZCL_REL_HUMIDITY_MEASUREMENT_MAX_MEASURED_VALUE_MAXIMUM,
+    };
+    esp_zb_attribute_list_t *humid_cluster = esp_zb_humidity_meas_cluster_create(&humidity_cluster_cfg);
 
 
-     ESP_ERROR_CHECK(esp_zb_cluster_list_add_basic_cluster(cluster_list, esp_zb_basic_cluster, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE)); 
+    esp_zb_temperature_meas_cluster_cfg_t temperature_cluster_cfg = {
+        .measured_value =temp_,                    
+        .min_value = ESP_ZB_ZCL_TEMP_MEASUREMENT_MIN_MEASURED_VALUE_MINIMUM,                          
+        .max_value = ESP_ZB_ZCL_TEMP_MEASUREMENT_MAX_MEASURED_VALUE_MAXIMUM,                        
+    };   
+    esp_zb_attribute_list_t *temp_cluster =esp_zb_temperature_meas_cluster_create(&temperature_cluster_cfg);
+
+
+    esp_zb_pressure_meas_cluster_cfg_t pressure_cluster_cfg = {
+        .measured_value = pres_,
+        .min_value = ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_MIN_VALUE_MIN_VALUE,
+        .max_value =ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_MAX_VALUE_MAX_VALUE,
+    };
+    esp_zb_attribute_list_t *pressure_cluster =esp_zb_pressure_meas_cluster_create(&pressure_cluster_cfg);
+
+
+    esp_zb_carbon_dioxide_measurement_cluster_cfg_t carbon_dioxide_cluster_cfg = {
+        .measured_value = ESP_ZB_ZCL_CARBON_DIOXIDE_MEASUREMENT_MEASURED_VALUE_DEFAULT ,
+        .min_measured_value = ESP_ZB_ZCL_CARBON_DIOXIDE_MEASUREMENT_MIN_MEASURED_VALUE_MINIMUM,
+        .max_measured_value =ESP_ZB_ZCL_CARBON_DIOXIDE_MEASUREMENT_MAX_MEASURED_VALUE_MAXIMUM,
+    };
+    esp_zb_attribute_list_t *carbon_dioxide_cluster =esp_zb_carbon_dioxide_measurement_cluster_create(&carbon_dioxide_cluster_cfg);
+
+
+    ESP_ERROR_CHECK(esp_zb_cluster_list_add_basic_cluster(cluster_list, esp_zb_basic_cluster, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE)); 
     ESP_ERROR_CHECK( esp_zb_cluster_list_add_temperature_meas_cluster(cluster_list,temp_cluster,ESP_ZB_ZCL_CLUSTER_SERVER_ROLE  ));
     ESP_ERROR_CHECK( esp_zb_cluster_list_add_humidity_meas_cluster(cluster_list,humid_cluster,ESP_ZB_ZCL_CLUSTER_SERVER_ROLE ));
-     ESP_ERROR_CHECK(esp_zb_cluster_list_add_pressure_meas_cluster(cluster_list,pressure_cluster, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE));
+    ESP_ERROR_CHECK(esp_zb_cluster_list_add_pressure_meas_cluster(cluster_list,pressure_cluster, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE));
     ESP_ERROR_CHECK( esp_zb_cluster_list_add_carbon_dioxide_measurement_cluster(cluster_list,carbon_dioxide_cluster,ESP_ZB_ZCL_CLUSTER_SERVER_ROLE));
     return cluster_list;
 }
@@ -299,8 +330,6 @@ static esp_zb_ep_list_t *custom_ep_list_()
 
 void zigbee_main()
 {
-    while (xSemaphoreTake(Semaphore_PTH, portMAX_DELAY) != pdPASS){vTaskDelay(100);}
-    while (xSemaphoreTake(Semaphore_CO2, portMAX_DELAY) != pdPASS){vTaskDelay(100);}
      esp_zb_cfg_t zb_nwk_cfg = ESP_ZB_ZED_CONFIG();
     esp_err_t err;
     esp_zb_init(&zb_nwk_cfg);
@@ -329,8 +358,7 @@ void zigbee_main()
 
     esp_zb_set_primary_network_channel_set(ESP_ZB_PRIMARY_CHANNEL_MASK);
    
-    ESP_ERROR_CHECK(esp_zb_start(true));
-   xTaskCreate(update_attribute, "Update_attribute_value", 4096, NULL, 8, NULL);
+    ESP_ERROR_CHECK(esp_zb_start(false));
     esp_zb_stack_main_loop();
  
 }
@@ -571,22 +599,22 @@ void print_number(int number, int column, int line)
   }
 }
 
-void LCD_MenuTask(void *param)
-{
-int LongPress;
-  while (true)
-  {
-    xQueueReceive(QueueLongPressButton,LongPress,1);
-    if(LongPress==5)
-    {
-    Flags.MenuMod=1;
-    }
-    if(Flags.MenuMod==1)
-    {
+// void LCD_MenuTask(void *param)
+// {
+// int LongPress;
+//   while (true)
+//   {
+//     xQueueReceive(QueueLongPressButton,LongPress,1);
+//     if(LongPress==5)
+//     {
+//     Flags.MenuMod=1;
+//     }
+//     if(Flags.MenuMod==1)
+//     {
 
-    }
-  }
-}
+//     }
+//   }
+// }
 
 
 
@@ -825,14 +853,14 @@ esp_zb_set_trace_level_mask(ESP_ZB_TRACE_LEVEL_DEBUG,ESP_ZB_TRACE_SUBSYSTEM_ZBDI
  LCD_createCustomChar(6,customChar6);
  LCD_createCustomChar(7,customChar7);
 
-xTaskCreate(LCD_MenuTask, "LCD", 2048, NULL, 2, NULL);
+//xTaskCreate(LCD_MenuTask, "LCD", 2048, NULL, 2, NULL);
 xTaskCreate(HW_84, "HW_84", 8192, NULL, 3, NULL);
 xTaskCreate(bmp280, "BME280", 2048, NULL, 4, NULL);
 xTaskCreate(tx_mhz, "tx_mhz", 8192, NULL, 5, NULL);
 xTaskCreate(rx_mhz, "rx_mhz", 8192, NULL,6, NULL);
 xTaskCreate(print_data, "data", 8192, NULL, 7, NULL);
-vTaskDelay(2000 / portTICK_PERIOD_MS);
 xTaskCreate(zigbee_main, "Zigbee_main", 8192, NULL,8, NULL);
+xTaskCreate(update_attribute, "Update_attribute_value", 4096, NULL, 8, NULL);
 }
 
 
