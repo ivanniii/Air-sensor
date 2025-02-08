@@ -93,7 +93,8 @@
         "cstddef": "cpp",
         "iot_button.h": "c",
         "charcter.h": "c",
-        "esp_zigbee_ha_standard.h": "c"
+        "esp_zigbee_ha_standard.h": "c",
+        "string": "c"
     },
     "idf.flashType": "UART"
 }

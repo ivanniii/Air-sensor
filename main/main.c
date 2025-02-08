@@ -73,9 +73,10 @@ static i2c_master_bus_handle_t i2c_bus;
 i2c_lowlevel_config HW_84_config = {0};
 bmx280_t* bmx280 = NULL;
 int raw;
+bool zigb=0;
 SemaphoreHandle_t Semaphore_CO2,Semaphore_PTH;
 QueueHandle_t QueueSinglePressButton, QueueLongPressButton;
-
+TaskHandle_t xHandle = NULL;
 struct indications
 {
  int CO2_value;
@@ -223,42 +224,12 @@ ESP_LOGI(TAG, "ZDO signal: %s (0x%x), status: %s", esp_zb_zdo_signal_to_string(s
     }
 }
 
-void update_attribute()
-{
-    while(1)
-    {
-        int16_t temp_ = zb_temperature_to_s16(meanings.tempurature);
-        int16_t pres_ = zb_pressure_to_s16(meanings.pressure);
-        uint16_t hum_ = zb_humidity_to_s16(meanings.humidity);
-        float co2_ = zb_co2_to_s16(meanings.CO2_value);
-        ESP_LOGI(TAG,"CO2: %.10f  ", co2_ );
-        ESP_LOGI(TAG,"HUMIDITY: %u  ", hum_ );
-        if(xSemaphoreTake(Semaphore_PTH, 10)){
-            esp_zb_zcl_status_t state_tmp = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_TEMP_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_TEMP_MEASUREMENT_VALUE_ID, &temp_, false);
-            ESP_LOGI(TAG, "Temp status: 0x%X", state_tmp);
-
-            esp_zb_zcl_status_t state_hum = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_REL_HUMIDITY_MEASUREMENT_VALUE_ID, &hum_, false);
-            ESP_LOGI(TAG, "Hum status: 0x%X", state_hum);
-
-            esp_zb_zcl_status_t state_press = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_VALUE_ID, &pres_, false);
-            ESP_LOGI(TAG, "Press status: 0x%X", state_press);
-        }
-
-        if(xSemaphoreTake(Semaphore_CO2, 10)){
-            esp_zb_zcl_status_t state_CO2 = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_CARBON_DIOXIDE_MEASUREMENT_MEASURED_VALUE_ID, &co2_, false);
-            ESP_LOGI(TAG, "CO2 status: 0x%X", state_CO2);
-        }
-
-        vTaskDelay(10000 / portTICK_PERIOD_MS);
-    }
-}
-
 static esp_zb_cluster_list_t *custom_claster_list_create()
 {
     int16_t temp_ = zb_temperature_to_s16(meanings.tempurature);
         int16_t pres_ = zb_pressure_to_s16(meanings.pressure);
         uint16_t hum_ = zb_humidity_to_s16(meanings.humidity);
-        double co2_ = zb_co2_to_s16(meanings.CO2_value);
+        float co2_ = zb_co2_to_s16(meanings.CO2_value);
 
 // esp_zb_basic_cluster_cfg_t basic_cluster_cfg = {
 //     .zcl_version= ,                      /*!<  ZCL version */
@@ -296,7 +267,7 @@ static esp_zb_cluster_list_t *custom_claster_list_create()
 
 
     esp_zb_carbon_dioxide_measurement_cluster_cfg_t carbon_dioxide_cluster_cfg = {
-        .measured_value = ESP_ZB_ZCL_CARBON_DIOXIDE_MEASUREMENT_MEASURED_VALUE_DEFAULT ,
+        .measured_value = co2_ ,
         .min_measured_value = ESP_ZB_ZCL_CARBON_DIOXIDE_MEASUREMENT_MIN_MEASURED_VALUE_MINIMUM,
         .max_measured_value =ESP_ZB_ZCL_CARBON_DIOXIDE_MEASUREMENT_MAX_MEASURED_VALUE_MAXIMUM,
     };
@@ -355,12 +326,47 @@ void zigbee_main()
 //     .attr_id = ESP_ZB_ZCL_ATTR_REL_HUMIDITY_MEASUREMENT_VALUE_ID
 // };
 // esp_zb_zcl_update_reporting_info(&reporting_info);
-
+    zigb=1;
     esp_zb_set_primary_network_channel_set(ESP_ZB_PRIMARY_CHANNEL_MASK);
    
     ESP_ERROR_CHECK(esp_zb_start(true));
     esp_zb_stack_main_loop();
  
+}
+
+void update_attribute()
+{
+    while(1)
+    {
+     if(zigb==0 && xSemaphoreTake(Semaphore_PTH, 10)==pdTRUE && xSemaphoreTake(Semaphore_CO2, 10)==pdTRUE  ){
+      xTaskCreate(zigbee_main, "Zigbee_main", 8192, NULL,9, NULL);
+     }
+     if(zigb!=0){
+        int16_t temp_ = zb_temperature_to_s16(meanings.tempurature);
+        int16_t pres_ = zb_pressure_to_s16(meanings.pressure);
+        uint16_t hum_ = zb_humidity_to_s16(meanings.humidity);
+        float co2_ = zb_co2_to_s16(meanings.CO2_value);
+        ESP_LOGI(TAG,"CO2: %.10f  ", co2_ );
+        ESP_LOGI(TAG,"HUMIDITY: %u  ", hum_ );
+        if(xSemaphoreTake(Semaphore_PTH, 10)==pdTRUE){
+            esp_zb_zcl_status_t state_tmp = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_TEMP_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_TEMP_MEASUREMENT_VALUE_ID, &temp_, false);
+            ESP_LOGI(TAG, "Temp status: 0x%X", state_tmp);
+
+            esp_zb_zcl_status_t state_hum = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_REL_HUMIDITY_MEASUREMENT_VALUE_ID, &hum_, false);
+            ESP_LOGI(TAG, "Hum status: 0x%X", state_hum);
+
+            esp_zb_zcl_status_t state_press = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_VALUE_ID, &pres_, false);
+            ESP_LOGI(TAG, "Press status: 0x%X", state_press);
+        }
+
+        if(xSemaphoreTake(Semaphore_CO2, 10)==pdTRUE){
+            esp_zb_zcl_status_t state_CO2 = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_CARBON_DIOXIDE_MEASUREMENT_MEASURED_VALUE_ID, &co2_, false);
+            ESP_LOGI(TAG, "CO2 status: 0x%X", state_CO2);
+        }
+
+        vTaskDelay(10000 / portTICK_PERIOD_MS);
+     }
+    }
 }
 
 
@@ -641,11 +647,13 @@ void bmp280(){
       vTaskDelay(pdMS_TO_TICKS(1));
     } while(bmx280_isSampling(bmx280)!=false);
     ESP_ERROR_CHECK( bmx280_readoutFloat(bmx280, &temp, &pres, &hum));
-    pres=pres/1000;
-    meanings.humidity =hum;
-    meanings.pressure =  pres;
-    meanings.tempurature = temp;
-    xSemaphoreGive(Semaphore_PTH);
+    if(temp>0 && pres>0 && hum>0){
+        pres=pres/1000;
+        meanings.humidity =hum;
+        meanings.pressure =  pres;
+        meanings.tempurature = temp;
+        xSemaphoreGive(Semaphore_PTH);
+    }
     vTaskDelay(pdMS_TO_TICKS(100));
   }
 }
@@ -691,9 +699,12 @@ void rx_mhz() {
             }
             checksum = 0xFF - checksum + 1;
             if (checksum == buf[8]) {
+                int raw_co2= (buf[2] << 8) | buf[3];
+                if(raw_co2>1 && raw_co2<5000 && raw_co2!=500){
                 meanings.CO2_value = (buf[2] << 8) | buf[3];
                 ESP_LOGI(TAG, "CO2: %u ppm", meanings.CO2_value);
                 xSemaphoreGive(Semaphore_CO2);
+                }
             } else {
                 ESP_LOGE(TAG, "CO2 checksum error");
             }
@@ -852,14 +863,12 @@ esp_zb_set_trace_level_mask(ESP_ZB_TRACE_LEVEL_DEBUG,ESP_ZB_TRACE_SUBSYSTEM_ZBDI
  LCD_createCustomChar(5,customChar5);
  LCD_createCustomChar(6,customChar6);
  LCD_createCustomChar(7,customChar7);
-
 //xTaskCreate(LCD_MenuTask, "LCD", 2048, NULL, 2, NULL);
 xTaskCreate(HW_84, "HW_84", 8192, NULL, 3, NULL);
 xTaskCreate(bmp280, "BME280", 2048, NULL, 4, NULL);
 xTaskCreate(tx_mhz, "tx_mhz", 8192, NULL, 5, NULL);
 xTaskCreate(rx_mhz, "rx_mhz", 8192, NULL,6, NULL);
 xTaskCreate(print_data, "data", 8192, NULL, 7, NULL);
-xTaskCreate(zigbee_main, "Zigbee_main", 8192, NULL,8, NULL);
 xTaskCreate(update_attribute, "Update_attribute_value", 4096, NULL, 8, NULL);
 }
 
