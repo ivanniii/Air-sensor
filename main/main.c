@@ -87,26 +87,39 @@ struct indications
 struct flags
 {
  bool MenuMod;
+ bool MenuUPD;
 };        
 
-struct Menu
-{
- int partQuanity;
- int StartTime;
- int EmdTime;
- bool WorkNight;
- bool NightDispOn;
- int freqZigbee;
- int freqDisp;
- bool cooler;
- int freqCooler;
+char ffff='StartTime';
+
+typedef struct {
+    char name[30];
+    int value;
+    int min;
+    int max;
+    int step;
+} MenuItem;
+
+int StartTime,EndTime,freqZigbee,freqDisp,freqCooler;
+bool WorkNight,NightDispOn,cooler;
+MenuItem items[] = {
+    {"StartTime", &StartTime, 0, 24, 1},
+    {"EndTime",    &EndTime,    0, 24, 1},
+    {"WorkNight",  &WorkNight,  0, 1, 1},
+    {"NightDispOn",  &NightDispOn,  0, 1, 1},
+    {"freqZigbee",  &freqZigbee,  0, 180, 1},
+    {"freqDisp",  &freqDisp,  0, 180, 1},
+    {"cooler",  &cooler,  0, 1, 1},
+    {"freqCooler",  &freqCooler,  0, 180, 1},
 };
+static MenuItem* menu_items = NULL;
+static size_t menu_items_count = 0;
+static volatile int current_selection = 0;
+static volatile bool edit_mode = false;  
+
 struct indications meanings;  
 struct flags Flags;  
-struct Menu menu={
- .partQuanity=9,
-    
-};
+
 #define TXD_PIN (GPIO_NUM_5)
 #define RXD_PIN (GPIO_NUM_4)
 static const int RX_BUF_SIZE = 1024;
@@ -605,22 +618,40 @@ void print_number(int number, int column, int line)
   }
 }
 
-// void LCD_MenuTask(void *param)
-// {
-// int LongPress;
-//   while (true)
-//   {
-//     xQueueReceive(QueueLongPressButton,LongPress,1);
-//     if(LongPress==5)
-//     {
-//     Flags.MenuMod=1;
-//     }
-//     if(Flags.MenuMod==1)
-//     {
+void LCD_MenuTask(void *param) {
+    int page = 0;
+    int LongPress;
+    char buf[256];
+    static int current_selection = 0; // Добавлено
 
-//     }
-//   }
-// }
+    while (true) {
+        if (xQueueReceive(QueueLongPressButton, &LongPress, pdMS_TO_TICKS(100))) {
+            if (LongPress == 5) {
+                LongPress = 0;
+                Flags.MenuMod = !Flags.MenuMod;
+                Flags.MenuUPD = 1;
+                page = 0; // Сброс страницы при переключении режима
+            }
+        }
+
+        if (Flags.MenuMod == 1 && Flags.MenuUPD == 1) {
+            LCD_clearScreen();
+            for (int i = page * 4; i < (page * 4 + 4) && i < menu_items_count; i++) {
+                LCD_setCursor(0, i );
+                snprintf(buf, sizeof(buf), "> %s: %d", menu_items[i].name, menu_items[i].value);
+                ESP_LOGI(TAG,"DIDIDIIDIDID: %s  ", buf );  
+                LCD_writeStr(buf);
+
+                if (edit_mode && (i == current_selection)) {
+                    LCD_setCursor(14, i % 4);
+                    LCD_writeChar(">");
+                }
+            }
+            Flags.MenuUPD = 0;
+        }
+        vTaskDelay(pdMS_TO_TICKS(50)); // Добавить задержку для снижения нагрузки
+    }
+}
 
 
 
@@ -854,6 +885,24 @@ iot_button_register_cb(gpio_btn_MID,BUTTON_LONG_PRESS_START,BUTTON_LONG_PRESS_HO
 QueueSinglePressButton = xQueueCreate( 5, sizeof( int ) );
 QueueLongPressButton = xQueueCreate( 5, sizeof( int ) );
 
+int StartTime,EndTime,freqZigbee,freqDisp,freqCooler;
+bool WorkNight,NightDispOn,cooler;
+
+MenuItem items[] = {
+    {"StartTime", &StartTime, 0, 24, 1},
+    {"EndTime",    &EndTime,    0, 24, 1},
+    {"WorkNight",  &WorkNight,  0, 1, 1},
+    {"NightDispOn",  &NightDispOn,  0, 1, 1},
+    {"freqZigbee",  &freqZigbee,  0, 180, 1},
+    {"freqDisp",  &freqDisp,  0, 180, 1},
+    {"cooler",  &cooler,  0, 1, 1},
+    {"freqCooler",  &freqCooler,  0, 180, 1},
+};
+menu_items = items;
+menu_items_count = sizeof(items) / sizeof(MenuItem);
+
+
+
 esp_zb_set_trace_level_mask(ESP_ZB_TRACE_LEVEL_DEBUG,ESP_ZB_TRACE_SUBSYSTEM_ZBDIRECT);
  LCD_createCustomChar(0,customChar0);
  LCD_createCustomChar(1,customChar1);
@@ -863,7 +912,7 @@ esp_zb_set_trace_level_mask(ESP_ZB_TRACE_LEVEL_DEBUG,ESP_ZB_TRACE_SUBSYSTEM_ZBDI
  LCD_createCustomChar(5,customChar5);
  LCD_createCustomChar(6,customChar6);
  LCD_createCustomChar(7,customChar7);
-//xTaskCreate(LCD_MenuTask, "LCD", 2048, NULL, 2, NULL);
+xTaskCreate(LCD_MenuTask, "LCD", 2048, NULL, 2, NULL);
 xTaskCreate(HW_84, "HW_84", 8192, NULL, 3, NULL);
 xTaskCreate(bmp280, "BME280", 2048, NULL, 4, NULL);
 xTaskCreate(tx_mhz, "tx_mhz", 8192, NULL, 5, NULL);
