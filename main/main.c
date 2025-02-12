@@ -39,7 +39,7 @@
 // #include "esp_zb_temperature_sensor.h"
 #include "esp_zigbee_trace.h"
 
-//#include "light_driver.h"
+// #include "light_driver.h"
 #include "switch_driver.h"
 #include "temp_sensor_driver.h"
 
@@ -71,30 +71,51 @@ static const char *TAG_K_ZIGBEE_ED = "K_ZIGBEE_ED";
 static const char *TAG = "ESP_ZB_TEMP_SENSOR";
 static i2c_master_bus_handle_t i2c_bus;
 i2c_lowlevel_config HW_84_config = {0};
-bmx280_t* bmx280 = NULL;
+bmx280_t *bmx280 = NULL;
 int raw;
-SemaphoreHandle_t Semaphore_CO2,Semaphore_PTH;
-QueueHandle_t QueueSinglePressButton, QueueLongPressButton;
-
+bool zigb = 0;
 struct indications
 {
- int CO2_value;
- float tempurature, pressure,humidity;
- int Hour;
- int minute;
-};      
+    int CO2_value;
+    float tempurature, pressure, humidity;
+    int Hour;
+    int minute;
+};
 struct flags
 {
- bool CO2_value,tempurature,pressure,humidity;
-};        
-struct indications meanings;  
-struct flags Flags;  
+    bool MenuMod;
+    bool MenuUPD;
+    bool LcdValue;
+    bool Co2Flag;
+    bool PTHFlag;
+};
+
+
+
+typedef struct
+{
+    char name[30];
+    int value;
+    int min;
+    int max;
+    int step;
+    bool upd;
+} MenuItem;
+
+MenuItem *menu_items = NULL;
+static size_t menu_items_count = 0;
+
+
+struct indications meanings;
+struct flags Flags;
+
+int StartTime, EndTime, freqZigbee, freqDisp, freqCooler, WorkNight, NightDispOn, cooler;
+bool Button_Single_Click[5];
+bool Button_Longe_Click[5];
 #define TXD_PIN (GPIO_NUM_5)
 #define RXD_PIN (GPIO_NUM_4)
 static const int RX_BUF_SIZE = 1024;
-char CO2req[] = {0xFF, 0x01, 0x86, 0x00, 0x00, 0x00, 0x00, 0x0, 0x79}; 
-
-
+char CO2req[] = {0xFF, 0x01, 0x86, 0x00, 0x00, 0x00, 0x00, 0x0, 0x79};
 
 static void bdb_start_top_level_commissioning_cb(uint8_t mode_mask)
 {
@@ -114,25 +135,95 @@ static int16_t zb_pressure_to_s16(float pres)
 
 static uint16_t zb_humidity_to_s16(float humidity)
 {
-    
-    if (humidity < 0.0f || humidity > 100.0f) {
-        return 0xffff;  
+
+    if (humidity < 0.0f || humidity > 100.0f)
+    {
+        return 0xffff;
     }
 
-    
     uint16_t measured_value = (uint16_t)roundf(humidity * 100);
 
-   
-    if (measured_value > 10000) {
-        measured_value = 10000;  
+    if (measured_value > 10000)
+    {
+        measured_value = 10000;
     }
 
     return (uint16_t)(measured_value);
 }
 
-static uint16_t zb_co2_to_s16(int co2)
+static float zb_co2_to_s16(int co2)
 {
-    return (uint16_t)(co2 );
+    int int_value = co2; // Пример исходного целого числа
+    float float_value = 0;
+
+    // 1. Преобразование int -> float
+    float_value = (float)int_value;
+
+    // 2. Деление на 1000 (в float)
+    float_value = float_value / 1000000.0f;
+
+    // 3. Преобразование float -> double
+
+    // 4. Деление на 1000 (в double)
+
+    ESP_LOGI(TAG, "CO2___: %.10f  ", float_value);
+    return (float_value);
+}
+
+void write_nvs_int(const char* key, int value){
+    nvs_handle_t my_handle;
+    esp_err_t err;
+
+    // Открываем раздел NVS для записи
+    err = nvs_open("nvs", NVS_READWRITE, &my_handle);
+    if (err != ESP_OK) {
+        printf("Error (%s) opening NVS handle!\n", esp_err_to_name(err));
+        return;
+    }
+
+    // Записываем целочисленное значение
+    err = nvs_set_i32(my_handle, key, value);
+    if (err != ESP_OK) {
+        printf("Error (%s) writing value to NVS!\n", esp_err_to_name(err));
+    }
+
+    // Коммит изменений в NVS
+    err = nvs_commit(my_handle);
+    if (err != ESP_OK) {
+        printf("Error (%s) committing changes to NVS!\n", esp_err_to_name(err));
+    }
+    // Закрываем NVS
+    nvs_close(my_handle);
+}
+
+int read_nvs_int(const char* key){
+    nvs_handle_t my_handle;
+    int value ; // Инициализируем значение по умолчанию
+    esp_err_t err;
+
+    // Открываем раздел NVS для чтения
+    err = nvs_open("nvs", NVS_READONLY, &my_handle);
+    if (err != ESP_OK) {
+        printf("Error (%s) opening NVS handle!\n", esp_err_to_name(err));
+        return value;
+    }
+
+    // Читаем целочисленное значение
+    err = nvs_get_i32(my_handle, key, &value);
+    if (err == ESP_OK){
+        printf("Read from NVS: %d\n", value);
+    }
+    else if (err == ESP_ERR_NVS_NOT_FOUND){
+        printf("The value is not initialized yet!\n");
+    }
+    else{
+        printf("Error (%s) reading!\n", esp_err_to_name(err));
+    }
+
+    // Закрываем NVS
+    nvs_close(my_handle);
+
+    return value;
 }
 
 void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
@@ -150,7 +241,7 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
     case ESP_ZB_BDB_SIGNAL_DEVICE_REBOOT:
         if (err_status == ESP_OK)
         {
-           
+
             ESP_LOGI(TAG, "Device started up in %s factory-reset mode", esp_zb_bdb_is_factory_new() ? "" : "non");
             if (esp_zb_bdb_is_factory_new())
             {
@@ -185,81 +276,62 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
         break;
     default:
 
-ESP_LOGI(TAG, "ZDO signal: %s (0x%x), status: %s", esp_zb_zdo_signal_to_string(sig_type), sig_type,
+        ESP_LOGI(TAG, "ZDO signal: %s (0x%x), status: %s", esp_zb_zdo_signal_to_string(sig_type), sig_type,
                  esp_err_to_name(err_status));
         break;
-    }
-}
-
-void update_attribute()
-{
-    while(1)
-    {
-        int16_t temp_ = zb_temperature_to_s16(meanings.tempurature);
-        int16_t pres_ = zb_pressure_to_s16(meanings.pressure);
-        uint16_t hum_ = zb_humidity_to_s16(meanings.humidity);
-        uint16_t co2_ = zb_co2_to_s16(meanings.CO2_value);
-        ESP_LOGI(TAG,"CO2: %u  ", co2_ );
-        ESP_LOGI(TAG,"HUMIDITY: %u  ", hum_ );
-        if(xSemaphoreTake(Semaphore_PTH, 10)){
-            esp_zb_zcl_status_t state_tmp = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_TEMP_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_TEMP_MEASUREMENT_VALUE_ID, &temp_, false);
-            ESP_LOGI(TAG, "Temp status: 0x%X", state_tmp);
-
-            esp_zb_zcl_status_t state_hum = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_REL_HUMIDITY_MEASUREMENT_VALUE_ID, &hum_, false);
-            ESP_LOGI(TAG, "Hum status: 0x%X", state_hum);
-
-            esp_zb_zcl_status_t state_press = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_VALUE_ID, &pres_, false);
-            ESP_LOGI(TAG, "Press status: 0x%X", state_press);
-        }
-
-        if(xSemaphoreTake(Semaphore_CO2, 10)){
-            esp_zb_zcl_status_t state_CO2 = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_CARBON_DIOXIDE_MEASUREMENT_MEASURED_VALUE_ID, (uint16_t*)&co2_, false);
-            ESP_LOGI(TAG, "CO2 status: 0x%X", state_CO2);
-        }
-
-        vTaskDelay(10000 / portTICK_PERIOD_MS);
     }
 }
 
 static esp_zb_cluster_list_t *custom_claster_list_create()
 {
     int16_t temp_ = zb_temperature_to_s16(meanings.tempurature);
-        int16_t pres_ = zb_pressure_to_s16(meanings.pressure);
-        uint16_t hum_ = zb_humidity_to_s16(meanings.humidity);
-        uint16_t co2_ = zb_co2_to_s16(meanings.CO2_value);
-    uint16_t undefined_value;
-    undefined_value = 0x8000;
+    int16_t pres_ = zb_pressure_to_s16(meanings.pressure);
+    uint16_t hum_ = zb_humidity_to_s16(meanings.humidity);
+    float co2_ = zb_co2_to_s16(meanings.CO2_value);
+
+    // esp_zb_basic_cluster_cfg_t basic_cluster_cfg = {
+    //     .zcl_version= ,                      /*!<  ZCL version */
+    //     .power_source=,                      /*!<  The sources of power available to the device */
+    // }
+
     esp_zb_cluster_list_t *cluster_list = esp_zb_zcl_cluster_list_create();
     esp_zb_attribute_list_t *esp_zb_basic_cluster = esp_zb_zcl_attr_list_create(ESP_ZB_ZCL_CLUSTER_ID_BASIC);
     ESP_ERROR_CHECK(esp_zb_basic_cluster_add_attr(esp_zb_basic_cluster, ESP_ZB_ZCL_ATTR_BASIC_MANUFACTURER_NAME_ID, MANUFACTURER_NAME));
-    ESP_ERROR_CHECK(esp_zb_basic_cluster_add_attr(esp_zb_basic_cluster, ESP_ZB_ZCL_ATTR_BASIC_MODEL_IDENTIFIER_ID,MODEL_IDENTIFIER));
+    ESP_ERROR_CHECK(esp_zb_basic_cluster_add_attr(esp_zb_basic_cluster, ESP_ZB_ZCL_ATTR_BASIC_MODEL_IDENTIFIER_ID, MODEL_IDENTIFIER));
 
-    esp_zb_attribute_list_t *temp_cluster = esp_zb_zcl_attr_list_create(ESP_ZB_ZCL_CLUSTER_ID_TEMP_MEASUREMENT);
-   ESP_ERROR_CHECK( esp_zb_temperature_meas_cluster_add_attr(temp_cluster,ESP_ZB_ZCL_ATTR_TEMP_MEASUREMENT_MIN_VALUE_ID,  &undefined_value ));
-   ESP_ERROR_CHECK( esp_zb_temperature_meas_cluster_add_attr(temp_cluster,ESP_ZB_ZCL_ATTR_TEMP_MEASUREMENT_MAX_VALUE_ID,  &undefined_value ));
-   ESP_ERROR_CHECK( esp_zb_temperature_meas_cluster_add_attr(temp_cluster,ESP_ZB_ZCL_ATTR_TEMP_MEASUREMENT_VALUE_ID,  &temp_));
+    esp_zb_humidity_meas_cluster_cfg_t humidity_cluster_cfg = {
+        .measured_value = hum_,
+        .min_value = ESP_ZB_ZCL_REL_HUMIDITY_MEASUREMENT_MIN_MEASURED_VALUE_MINIMUM,
+        .max_value = ESP_ZB_ZCL_REL_HUMIDITY_MEASUREMENT_MAX_MEASURED_VALUE_MAXIMUM,
+    };
+    esp_zb_attribute_list_t *humid_cluster = esp_zb_humidity_meas_cluster_create(&humidity_cluster_cfg);
 
-    esp_zb_attribute_list_t *humid_cluster = esp_zb_zcl_attr_list_create(ESP_ZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT);
-   ESP_ERROR_CHECK( esp_zb_humidity_meas_cluster_add_attr(humid_cluster,ESP_ZB_ZCL_ATTR_REL_HUMIDITY_MEASUREMENT_MIN_VALUE_ID,&undefined_value  ));
-    ESP_ERROR_CHECK(esp_zb_humidity_meas_cluster_add_attr(humid_cluster,ESP_ZB_ZCL_ATTR_REL_HUMIDITY_MEASUREMENT_MAX_VALUE_ID,&undefined_value  ));
-    ESP_ERROR_CHECK(esp_zb_humidity_meas_cluster_add_attr(humid_cluster,ESP_ZB_ZCL_ATTR_REL_HUMIDITY_MEASUREMENT_VALUE_ID,&hum_ ));
+    esp_zb_temperature_meas_cluster_cfg_t temperature_cluster_cfg = {
+        .measured_value = temp_,
+        .min_value = ESP_ZB_ZCL_TEMP_MEASUREMENT_MIN_MEASURED_VALUE_MINIMUM,
+        .max_value = ESP_ZB_ZCL_TEMP_MEASUREMENT_MAX_MEASURED_VALUE_MAXIMUM,
+    };
+    esp_zb_attribute_list_t *temp_cluster = esp_zb_temperature_meas_cluster_create(&temperature_cluster_cfg);
 
-    esp_zb_attribute_list_t *pressure_cluster = esp_zb_zcl_attr_list_create(ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT);
-    ESP_ERROR_CHECK(esp_zb_pressure_meas_cluster_add_attr(pressure_cluster,ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_MIN_VALUE_ID,&undefined_value  ));
-    ESP_ERROR_CHECK(esp_zb_pressure_meas_cluster_add_attr(pressure_cluster,ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_MAX_VALUE_ID,&undefined_value  ));
-    ESP_ERROR_CHECK(esp_zb_pressure_meas_cluster_add_attr(pressure_cluster, ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_VALUE_ID,&pres_ ));
+    esp_zb_pressure_meas_cluster_cfg_t pressure_cluster_cfg = {
+        .measured_value = pres_,
+        .min_value = ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_MIN_VALUE_MIN_VALUE,
+        .max_value = ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_MAX_VALUE_MAX_VALUE,
+    };
+    esp_zb_attribute_list_t *pressure_cluster = esp_zb_pressure_meas_cluster_create(&pressure_cluster_cfg);
 
-    esp_zb_attribute_list_t *carbon_dioxide_cluster = esp_zb_zcl_attr_list_create(ESP_ZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT);
-    ESP_ERROR_CHECK(esp_zb_carbon_dioxide_measurement_cluster_add_attr(carbon_dioxide_cluster,ESP_ZB_ZCL_ATTR_CARBON_DIOXIDE_MEASUREMENT_MIN_MEASURED_VALUE_ID,&undefined_value  ));
-    ESP_ERROR_CHECK(esp_zb_carbon_dioxide_measurement_cluster_add_attr(carbon_dioxide_cluster,ESP_ZB_ZCL_ATTR_CARBON_DIOXIDE_MEASUREMENT_MAX_MEASURED_VALUE_ID,&undefined_value  ));
-    ESP_ERROR_CHECK(esp_zb_carbon_dioxide_measurement_cluster_add_attr(carbon_dioxide_cluster,ESP_ZB_ZCL_ATTR_CARBON_DIOXIDE_MEASUREMENT_MEASURED_VALUE_ID,(uint16_t*)&co2_  ));
+    esp_zb_carbon_dioxide_measurement_cluster_cfg_t carbon_dioxide_cluster_cfg = {
+        .measured_value = co2_,
+        .min_measured_value = ESP_ZB_ZCL_CARBON_DIOXIDE_MEASUREMENT_MIN_MEASURED_VALUE_MINIMUM,
+        .max_measured_value = ESP_ZB_ZCL_CARBON_DIOXIDE_MEASUREMENT_MAX_MEASURED_VALUE_MAXIMUM,
+    };
+    esp_zb_attribute_list_t *carbon_dioxide_cluster = esp_zb_carbon_dioxide_measurement_cluster_create(&carbon_dioxide_cluster_cfg);
 
-
-     ESP_ERROR_CHECK(esp_zb_cluster_list_add_basic_cluster(cluster_list, esp_zb_basic_cluster, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE)); 
-    ESP_ERROR_CHECK( esp_zb_cluster_list_add_temperature_meas_cluster(cluster_list,temp_cluster,ESP_ZB_ZCL_CLUSTER_SERVER_ROLE  ));
-    ESP_ERROR_CHECK( esp_zb_cluster_list_add_humidity_meas_cluster(cluster_list,humid_cluster,ESP_ZB_ZCL_CLUSTER_SERVER_ROLE ));
-     ESP_ERROR_CHECK(esp_zb_cluster_list_add_pressure_meas_cluster(cluster_list,pressure_cluster, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE));
-    ESP_ERROR_CHECK( esp_zb_cluster_list_add_carbon_dioxide_measurement_cluster(cluster_list,carbon_dioxide_cluster,ESP_ZB_ZCL_CLUSTER_SERVER_ROLE));
+    ESP_ERROR_CHECK(esp_zb_cluster_list_add_basic_cluster(cluster_list, esp_zb_basic_cluster, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE));
+    ESP_ERROR_CHECK(esp_zb_cluster_list_add_temperature_meas_cluster(cluster_list, temp_cluster, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE));
+    ESP_ERROR_CHECK(esp_zb_cluster_list_add_humidity_meas_cluster(cluster_list, humid_cluster, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE));
+    ESP_ERROR_CHECK(esp_zb_cluster_list_add_pressure_meas_cluster(cluster_list, pressure_cluster, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE));
+    ESP_ERROR_CHECK(esp_zb_cluster_list_add_carbon_dioxide_measurement_cluster(cluster_list, carbon_dioxide_cluster, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE));
     return cluster_list;
 }
 
@@ -267,343 +339,536 @@ static esp_zb_ep_list_t *custom_ep_list_()
 {
     esp_zb_ep_list_t *ep_list = esp_zb_ep_list_create();
     esp_zb_endpoint_config_t endpoint_config = {
-        .endpoint =  HA_ESP_SENSOR_ENDPOINT,
+        .endpoint = HA_ESP_SENSOR_ENDPOINT,
         .app_profile_id = ESP_ZB_AF_HA_PROFILE_ID,
-        .app_device_id =  ESP_ZB_HA_CUSTOM_ATTR_DEVICE_ID ,
-        
+        .app_device_id = ESP_ZB_HA_CUSTOM_ATTR_DEVICE_ID,
+
         .app_device_version = 0};
-    ESP_ERROR_CHECK( esp_zb_ep_list_add_ep(ep_list, custom_claster_list_create(), endpoint_config));
+    ESP_ERROR_CHECK(esp_zb_ep_list_add_ep(ep_list, custom_claster_list_create(), endpoint_config));
     return ep_list;
 }
 
-
-
-
-
 void zigbee_main()
 {
-    while (xSemaphoreTake(Semaphore_PTH, portMAX_DELAY) != pdPASS){vTaskDelay(100);}
-    while (xSemaphoreTake(Semaphore_CO2, portMAX_DELAY) != pdPASS){vTaskDelay(100);}
-     esp_zb_cfg_t zb_nwk_cfg = ESP_ZB_ZED_CONFIG();
+    esp_zb_cfg_t zb_nwk_cfg = ESP_ZB_ZED_CONFIG();
     esp_err_t err;
     esp_zb_init(&zb_nwk_cfg);
     esp_zb_ep_list_t *esp_zb_sensor_ep = custom_ep_list_();
-    if (!esp_zb_sensor_ep) {
+    if (!esp_zb_sensor_ep)
+    {
         ESP_LOGE(TAG, "Endpoint creation failed");
         return;
     }
 
     err = esp_zb_device_register(esp_zb_sensor_ep);
-    if (err != ESP_OK) {
+    if (err != ESP_OK)
+    {
         ESP_LOGE(TAG, "Device registration failed: %s", esp_err_to_name(err));
         return;
     }
-// esp_zb_zcl_reporting_info_t reporting_info = {
-//     .direction = ESP_ZB_ZCL_CMD_DIRECTION_TO_SRV,
-//     .ep = HA_ESP_SENSOR_ENDPOINT,
-//     .cluster_id = ESP_ZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT,
-//     .cluster_role = ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
-//     .dst.profile_id = ESP_ZB_AF_HA_PROFILE_ID,
-//     .u.send_info.min_interval = 1,
-//     .u.send_info.max_interval = 60,
-//     .attr_id = ESP_ZB_ZCL_ATTR_REL_HUMIDITY_MEASUREMENT_VALUE_ID
-// };
-// esp_zb_zcl_update_reporting_info(&reporting_info);
-
+    // esp_zb_zcl_reporting_info_t reporting_info = {
+    //     .direction = ESP_ZB_ZCL_CMD_DIRECTION_TO_SRV,
+    //     .ep = HA_ESP_SENSOR_ENDPOINT,
+    //     .cluster_id = ESP_ZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT,
+    //     .cluster_role = ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
+    //     .dst.profile_id = ESP_ZB_AF_HA_PROFILE_ID,
+    //     .u.send_info.min_interval = 1,
+    //     .u.send_info.max_interval = 60,
+    //     .attr_id = ESP_ZB_ZCL_ATTR_REL_HUMIDITY_MEASUREMENT_VALUE_ID
+    // };
+    // esp_zb_zcl_update_reporting_info(&reporting_info);
     esp_zb_set_primary_network_channel_set(ESP_ZB_PRIMARY_CHANNEL_MASK);
-   
+
     ESP_ERROR_CHECK(esp_zb_start(true));
-   xTaskCreate(update_attribute, "Update_attribute_value", 4096, NULL, 8, NULL);
+    MenuItem items[] = {
+        {"StartTime", StartTime, 0, 24, 1, 0},
+        {"EndTime", EndTime, 0, 24, 1, 0},
+        {"WorkNight", WorkNight, 0, 1, 1, 0},
+        {"NightDispOn", NightDispOn, 0, 1, 1, 0},
+        {"freqZigbee", freqZigbee, 0, 180, 1, 0},
+        {"freqDisp", freqDisp, 0, 180, 1, 0},
+        {"cooler", cooler, 0, 1, 1, 0},
+        {"freqCooler", freqCooler, 0, 180, 1, 0},
+    };
+
+    menu_items = items;
+    menu_items_count = sizeof(items) / sizeof(MenuItem);
     esp_zb_stack_main_loop();
- 
+    
 }
 
-
-
-void HW_84(){
+void update_attribute()
+{
     
-    
-rtci2c_context *ctx = rtci2c_init(RTCI2C_DEVICE_DS3231, DEVICE_I2C_ADDRESS, &HW_84_config);
-   if(NULL == ctx)
-   {
-      ESP_LOGE("RTCI2C", "Initialization failed");
-   }
-   else
-   {
-    
-      struct tm t;
-while(1){
-     
-      
-         if(!rtci2c_get_datetime(ctx, &t))
-         {
-            ESP_LOGE(TAG, "Date/tate query failed");
-         }
-         else
-         {
-            // ESP_LOGI(TAG, "Current: %02u/%02u/%u %u:%02u:%02u",
-            //    t.tm_mday, t.tm_mon, t.tm_year, t.tm_hour, t.tm_min, t.tm_sec);   
-              meanings.Hour=t.tm_hour;
-              meanings.minute=t.tm_min;
+    while (1)
+    {
+        if (zigb == 0 && Flags.PTHFlag == 1 && Flags.Co2Flag == 1)
+        {
+            xTaskCreate(zigbee_main, "Zigbee_main", 8192, NULL, 9, NULL);
+            zigb=1;
+        }
+        if (zigb == 1)
+        {
+            int16_t temp_ = zb_temperature_to_s16(meanings.tempurature);
+            int16_t pres_ = zb_pressure_to_s16(meanings.pressure);
+            uint16_t hum_ = zb_humidity_to_s16(meanings.humidity);
+            float co2_ = zb_co2_to_s16(meanings.CO2_value);
+            ESP_LOGI(TAG, "CO2: %.10f  ", co2_);
+            ESP_LOGI(TAG, "HUMIDITY: %u  ", hum_);
+            if (Flags.PTHFlag == 1 )
+            {
+                esp_zb_zcl_status_t state_tmp = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_TEMP_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_TEMP_MEASUREMENT_VALUE_ID, &temp_, false);
+                ESP_LOGI(TAG, "Temp status: 0x%X", state_tmp);
 
-         }
+                esp_zb_zcl_status_t state_hum = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_REL_HUMIDITY_MEASUREMENT_VALUE_ID, &hum_, false);
+                ESP_LOGI(TAG, "Hum status: 0x%X", state_hum);
+
+                esp_zb_zcl_status_t state_press = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_VALUE_ID, &pres_, false);
+                ESP_LOGI(TAG, "Press status: 0x%X", state_press);
+                Flags.PTHFlag =0;
+            }
+
+            if (Flags.Co2Flag == 1)
+            {
+                esp_zb_zcl_status_t state_CO2 = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_CARBON_DIOXIDE_MEASUREMENT_MEASURED_VALUE_ID, &co2_, false);
+                ESP_LOGI(TAG, "CO2 status: 0x%X", state_CO2);
+                Flags.Co2Flag =0;
+            }
+
+             vTaskDelay(pdMS_TO_TICKS(freqZigbee*1000-100));
+        }
          vTaskDelay(pdMS_TO_TICKS(100));
-   }
-   }
-
-
+    }
 }
 
+void HW_84()
+{
 
+    rtci2c_context *ctx = rtci2c_init(RTCI2C_DEVICE_DS3231, DEVICE_I2C_ADDRESS, &HW_84_config);
+    if (NULL == ctx)
+    {
+        ESP_LOGE("RTCI2C", "Initialization failed");
+    }
+    else
+    {
 
-void print_data(){
-  while(1){
-     
-     ESP_LOGI(TAG,"HOUR: %u  ",meanings.Hour );
-     ESP_LOGI(TAG,"MINUTE: %02u ",meanings.minute );
-     ESP_LOGI(TAG,"Tempurature: %f ",meanings.tempurature );
-     ESP_LOGI(TAG,"Pressure: %f ",meanings.pressure );
-     ESP_LOGI(TAG,"Humitidy: %f ",meanings.humidity );  
-     ESP_LOGI(TAG,"CO2: %u ",meanings.CO2_value );  
-    //sensair_get_info();
-    vTaskDelay(100);
-  }
+        struct tm t;
+        while (1)
+        {
+
+            if (!rtci2c_get_datetime(ctx, &t))
+            {
+                ESP_LOGE(TAG, "Date/tate query failed");
+            }
+            else
+            {
+                // ESP_LOGI(TAG, "Current: %02u/%02u/%u %u:%02u:%02u",
+                //    t.tm_mday, t.tm_mon, t.tm_year, t.tm_hour, t.tm_min, t.tm_sec);
+                meanings.Hour = t.tm_hour;
+                meanings.minute = t.tm_min;
+            }
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
+    }
+}
+
+void print_data()
+{
+    while (1)
+    {
+
+        ESP_LOGI(TAG, "HOUR: %u  ", meanings.Hour);
+        ESP_LOGI(TAG, "MINUTE: %02u ", meanings.minute);
+        ESP_LOGI(TAG, "Tempurature: %f ", meanings.tempurature);
+        ESP_LOGI(TAG, "Pressure: %f ", meanings.pressure);
+        ESP_LOGI(TAG, "Humitidy: %f ", meanings.humidity);
+        ESP_LOGI(TAG, "CO2: %u ", meanings.CO2_value);
+        // sensair_get_info();
+        vTaskDelay(100);
+    }
 }
 
 void write_lcd(int numbery, int columny, int liney)
 {
-  LCD_setCursor(columny,liney);
- LCD_writeCustomChar(numbery);
+    LCD_setCursor(columny, liney);
+    LCD_writeCustomChar(numbery);
 }
 
-void print_0(int x){
-write_lcd(0,x,0);//0
-write_lcd(2,x+1,0);
-write_lcd(1,x+2,0);
-write_lcd(6,x,1);
-write_lcd(6,x+2,1);
-write_lcd(6,x,2);
-write_lcd(6,x+2,2);
-write_lcd(3,x,3);
-write_lcd(5,x+1,3);
-write_lcd(4,x+2,3);
+void print_0(int x)
+{
+    write_lcd(0, x, 0); // 0
+    write_lcd(2, x + 1, 0);
+    write_lcd(1, x + 2, 0);
+    write_lcd(6, x, 1);
+    write_lcd(6, x + 2, 1);
+    write_lcd(6, x, 2);
+    write_lcd(6, x + 2, 2);
+    write_lcd(3, x, 3);
+    write_lcd(5, x + 1, 3);
+    write_lcd(4, x + 2, 3);
 }
 
-void print_1(int x){
-write_lcd(4,x,0);//1
-write_lcd(6,x+1,0);
-write_lcd(6,x+1,1);
-write_lcd(6,x+1,2);
-write_lcd(6,x+1,3);
-write_lcd(5,x,3);
-write_lcd(5,x+2,3);
+void print_1(int x)
+{
+    write_lcd(4, x, 0); // 1
+    write_lcd(6, x + 1, 0);
+    write_lcd(6, x + 1, 1);
+    write_lcd(6, x + 1, 2);
+    write_lcd(6, x + 1, 3);
+    write_lcd(5, x, 3);
+    write_lcd(5, x + 2, 3);
 }
 
-void print_2(int x){
-write_lcd(0,x,0);//2
-write_lcd(2,x+1,0);
-write_lcd(1,x+2,0);
-write_lcd(5,x+1,1);
-write_lcd(4,x+2,1);
-write_lcd(0,x,2);
-write_lcd(3,x,3);
-write_lcd(5,x+1,3);
-write_lcd(7,x+2,3);
+void print_2(int x)
+{
+    write_lcd(0, x, 0); // 2
+    write_lcd(2, x + 1, 0);
+    write_lcd(1, x + 2, 0);
+    write_lcd(5, x + 1, 1);
+    write_lcd(4, x + 2, 1);
+    write_lcd(0, x, 2);
+    write_lcd(3, x, 3);
+    write_lcd(5, x + 1, 3);
+    write_lcd(7, x + 2, 3);
 }
 
-void print_3(int x){
-write_lcd(0,x,0);//3
-write_lcd(2,x+1,0);
-write_lcd(1,x+2,0);
-write_lcd(5,x+1,1);
-write_lcd(4,x+2,1);
-write_lcd(1,x+2,2);
-write_lcd(3,x,3);
-write_lcd(5,x+1,3);
-write_lcd(4,x+2,3);
+void print_3(int x)
+{
+    write_lcd(0, x, 0); // 3
+    write_lcd(2, x + 1, 0);
+    write_lcd(1, x + 2, 0);
+    write_lcd(5, x + 1, 1);
+    write_lcd(4, x + 2, 1);
+    write_lcd(1, x + 2, 2);
+    write_lcd(3, x, 3);
+    write_lcd(5, x + 1, 3);
+    write_lcd(4, x + 2, 3);
 }
 
-void print_4(int x){
-write_lcd(6,x,0);//4
-write_lcd(6,x+2,0);
-write_lcd(3,x,1);
-write_lcd(5,x+1,1);
-write_lcd(6,x+2,1);
-write_lcd(6,x+2,2);
-write_lcd(6,x+2,3);
+void print_4(int x)
+{
+    write_lcd(6, x, 0); // 4
+    write_lcd(6, x + 2, 0);
+    write_lcd(3, x, 1);
+    write_lcd(5, x + 1, 1);
+    write_lcd(6, x + 2, 1);
+    write_lcd(6, x + 2, 2);
+    write_lcd(6, x + 2, 3);
 }
 
-void print_5(int x){
-write_lcd(0,x,0);//5
-write_lcd(2,x+1,0);
-write_lcd(2,x+2,0);
-write_lcd(6,x,1);
-write_lcd(2,x,2);
-write_lcd(2,x+1,2);
-write_lcd(1,x+2,2);
-write_lcd(5,x,3);
-write_lcd(5,x+1,3);
-write_lcd(4,x+2,3);
+void print_5(int x)
+{
+    write_lcd(0, x, 0); // 5
+    write_lcd(2, x + 1, 0);
+    write_lcd(2, x + 2, 0);
+    write_lcd(6, x, 1);
+    write_lcd(2, x, 2);
+    write_lcd(2, x + 1, 2);
+    write_lcd(1, x + 2, 2);
+    write_lcd(5, x, 3);
+    write_lcd(5, x + 1, 3);
+    write_lcd(4, x + 2, 3);
 }
 
-void print_6(int x){
-write_lcd(0,x,0);//6
-write_lcd(2,x+1,0);
-write_lcd(2,x+2,0);
-write_lcd(6,x,1);
-write_lcd(6,x,2);
-write_lcd(2,x+1,2);
-write_lcd(1,x+2,2);
-write_lcd(3,x,3);
-write_lcd(5,x+1,3);
-write_lcd(4,x+2,3);
+void print_6(int x)
+{
+    write_lcd(0, x, 0); // 6
+    write_lcd(2, x + 1, 0);
+    write_lcd(2, x + 2, 0);
+    write_lcd(6, x, 1);
+    write_lcd(6, x, 2);
+    write_lcd(2, x + 1, 2);
+    write_lcd(1, x + 2, 2);
+    write_lcd(3, x, 3);
+    write_lcd(5, x + 1, 3);
+    write_lcd(4, x + 2, 3);
 }
 
-void print_7(int x){
-write_lcd(4,x,0);//7
-write_lcd(2,x+1,0);
-write_lcd(1,x+2,0);
-write_lcd(6,x+2,1);
-write_lcd(6,x+2,2);
-write_lcd(6,x+2,3);
+void print_7(int x)
+{
+    write_lcd(4, x, 0); // 7
+    write_lcd(2, x + 1, 0);
+    write_lcd(1, x + 2, 0);
+    write_lcd(6, x + 2, 1);
+    write_lcd(6, x + 2, 2);
+    write_lcd(6, x + 2, 3);
 }
 
-void print_8(int x){
-write_lcd(0,x,0);//8
-write_lcd(2,x+1,0);
-write_lcd(1,x+2,0);
-write_lcd(3,x,1);
-write_lcd(5,x+1,1);
-write_lcd(4,x+2,1);
-write_lcd(0,x,2);
-write_lcd(2,x+1,2);
-write_lcd(1,x+2,2);
-write_lcd(3,x,3);
-write_lcd(5,x+1,3);
-write_lcd(4,x+2,3);
+void print_8(int x)
+{
+    write_lcd(0, x, 0); // 8
+    write_lcd(2, x + 1, 0);
+    write_lcd(1, x + 2, 0);
+    write_lcd(3, x, 1);
+    write_lcd(5, x + 1, 1);
+    write_lcd(4, x + 2, 1);
+    write_lcd(0, x, 2);
+    write_lcd(2, x + 1, 2);
+    write_lcd(1, x + 2, 2);
+    write_lcd(3, x, 3);
+    write_lcd(5, x + 1, 3);
+    write_lcd(4, x + 2, 3);
 }
 
-void print_9(int x){
-write_lcd(0,x,0);//9
-write_lcd(2,x+1,0);
-write_lcd(1,x+2,0);
-write_lcd(3,x,1);
-write_lcd(5,x+1,1);
-write_lcd(6,x+2,1);
-write_lcd(6,x+2,2);
-write_lcd(3,x,3);
-write_lcd(5,x+1,3);
-write_lcd(4,x+2,3);
+void print_9(int x)
+{
+    write_lcd(0, x, 0); // 9
+    write_lcd(2, x + 1, 0);
+    write_lcd(1, x + 2, 0);
+    write_lcd(3, x, 1);
+    write_lcd(5, x + 1, 1);
+    write_lcd(6, x + 2, 1);
+    write_lcd(6, x + 2, 2);
+    write_lcd(3, x, 3);
+    write_lcd(5, x + 1, 3);
+    write_lcd(4, x + 2, 3);
 }
 
 void print_number(int number, int column, int line)
 {
-  int _column = column;
-  int _line = line;
-  int _number = number;
-  int ui[10];
-  int z = 0;
-  if(_number==0)
-  {
-  print_0(_column -3);
-  }
-  while (_number > 0)
-  {
-    ui[z] = _number % 10;
-    _number /= 10;
-    z++;
-   
-  }
-  
-  for (int i = z - 1; i >= 0; i--)
-  {
-    
-    switch (ui[i])
+    int _column = column;
+    int _line = line;
+    int _number = number;
+    int ui[10];
+    int z = 0;
+    if (_number == 0)
     {
-    case 0:
-     print_0(_column - i*3);
-      break;
-    case 1:
-    print_1(_column - i*3);
-      break;
-    case 2:
-      print_2(_column - i*3);
-      break;
-    case 3:
-      print_3(_column - i*3);
-      break;
-    case 4:
-     print_4(_column - i*3);
-      break;
-    case 5:
-      print_5(_column - i*3);
-      break;
-    case 6:
-     print_6(_column - i*3);
-      break;
-    case 7:
-     print_7(_column - i*3);
-      break;
-    case 8:
-      print_8(_column - i*3);
-      break;
-    case 9:
-      print_9(_column - i*3);
-      break;
+        print_0(_column - 3);
     }
-  }
+    while (_number > 0)
+    {
+        ui[z] = _number % 10;
+        _number /= 10;
+        z++;
+    }
+
+    for (int i = z - 1; i >= 0; i--)
+    {
+
+        switch (ui[i])
+        {
+        case 0:
+            print_0(_column - i * 3);
+            break;
+        case 1:
+            print_1(_column - i * 3);
+            break;
+        case 2:
+            print_2(_column - i * 3);
+            break;
+        case 3:
+            print_3(_column - i * 3);
+            break;
+        case 4:
+            print_4(_column - i * 3);
+            break;
+        case 5:
+            print_5(_column - i * 3);
+            break;
+        case 6:
+            print_6(_column - i * 3);
+            break;
+        case 7:
+            print_7(_column - i * 3);
+            break;
+        case 8:
+            print_8(_column - i * 3);
+            break;
+        case 9:
+            print_9(_column - i * 3);
+            break;
+        }
+    }
 }
 
-void LCD_DemoTask(void *param)
+void LCD_MenuTask(void *param)
 {
-  char txtBuf[8];
-  while (true)
-  {
-    for(int i=0;i<100;i++){
-  LCD_clearScreen();
- print_number(i,9,0);
-     vTaskDelay(100);
+    int page = 0;
+    char buf[256];
+    static int current_selection = 0; // Добавлено
+
+    while (true)
+    {
+        
+        if (Flags.MenuMod == 0 && Button_Longe_Click[5] == 1)
+        {
+            Flags.MenuMod = 1;
+            Flags.MenuUPD = 1;
+            page = 0; // Сброс страницы при переключении режима
+            Button_Longe_Click[5] = 0;
+        }
+        if (Flags.MenuMod == 1 && Button_Longe_Click[5] == 1)
+        {
+            for (int i = 0; i <= menu_items_count; i++)
+            {
+                if (menu_items[i].upd == 1)
+                {
+                    write_nvs_int(menu_items[i].name,menu_items[i].value);    
+                    menu_items[i].upd = 0;
+                }
+            }
+            Button_Longe_Click[5] = 0;
+            Flags.MenuMod = 0;
+            page = 0;
+            current_selection = 0;
+            LCD_clearScreen();
+        }
+        if (Flags.MenuMod == 1 && Flags.MenuUPD == 1)
+        {
+            LCD_clearScreen();
+            for (int i = page * 4; i < (page * 4 + 4) && i < menu_items_count; i++)
+            {
+                LCD_setCursor(1, i - (page * 4));
+                snprintf(buf, sizeof(buf), "%s:", menu_items[i].name);
+                ESP_LOGI(TAG, "DIDIDIIDIDID: %s  ", buf);
+                 ESP_LOGI(TAG, "DIDIDIIDIDID: %d  ", menu_items[i].value);
+                LCD_writeStr(buf);
+                LCD_setCursor(17, i - (page * 4));
+                LCD_writeInt(menu_items[i].value);
+                if (i - (page * 4) == current_selection)
+                {
+                    LCD_setCursor(0, i - (page * 4));
+                    LCD_writeChar('>');
+                }
+            }
+            Flags.MenuUPD = 0;
+        }
+        if (Button_Single_Click[1]==1)
+        {
+            current_selection = current_selection - 1;
+            if (current_selection < 0)
+            {
+                current_selection = 3;
+                page = page - 1;
+                if (page < 0)
+                {
+                    page = floor((menu_items_count - 1) / 4);
+                }
+            }
+            Flags.MenuUPD = 1;
+            Button_Single_Click[1] = 0;
+        }
+        
+
+        if (Button_Single_Click[2] == 1)
+        {
+            current_selection = current_selection + 1;
+            if (current_selection > 3)
+            {
+                current_selection = 0;
+                page = page + 1;
+                if (page > floor((menu_items_count - 1) / 4))
+                {
+                    page = 0;
+                }
+            }
+            Flags.MenuUPD = 1;
+            Button_Single_Click[2] = 0;
+        }
+        if (Button_Single_Click[3] == 1)
+        {
+            if ((menu_items[current_selection + page * 4].value -menu_items[current_selection + page * 4].step ) <= menu_items[current_selection + page * 4].min-1 && Button_Single_Click[3] == 1)
+            {
+                menu_items[current_selection + page * 4].value =  menu_items[current_selection + page * 4].max;
+                Button_Single_Click[3] = 0;
+                Flags.MenuUPD = 1;
+                menu_items[current_selection + page * 4].upd = 1;
+            }
+        
+            if ((menu_items[current_selection + page * 4].value -menu_items[current_selection + page * 4].step ) >= menu_items[current_selection + page * 4].min&&Button_Single_Click[3] == 1)
+            {
+                menu_items[current_selection + page * 4].value = menu_items[current_selection + page * 4].value - menu_items[current_selection + page * 4].step;
+                Button_Single_Click[3] = 0;
+                Flags.MenuUPD = 1;
+                menu_items[current_selection + page * 4].upd = 1;
+            }
+        }
+        if (Button_Single_Click[4] == 1)
+        {
+            if ((menu_items[current_selection + page * 4].value + menu_items[current_selection + page * 4].step) >= menu_items[current_selection + page * 4].max+1&&Button_Single_Click[4] == 1)
+            {
+                menu_items[current_selection + page * 4].value = menu_items[current_selection + page * 4].min;
+                Button_Single_Click[4] = 0;
+                Flags.MenuUPD = 1;
+                menu_items[current_selection + page * 4].upd = 1;
+            }
+            if ((menu_items[current_selection + page * 4].value + menu_items[current_selection + page * 4].step) <= menu_items[current_selection + page * 4].max&&Button_Single_Click[4] == 1)
+            {
+                menu_items[current_selection + page * 4].value = menu_items[current_selection + page * 4].value + menu_items[current_selection + page * 4].step;
+                Button_Single_Click[4] = 0;
+                Flags.MenuUPD = 1;
+                menu_items[current_selection + page * 4].upd = 1;
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(100)); // Добавить задержку для снижения нагрузки
     }
-  }
 }
 
+void LCD_ValueTask()
+{
+    int start=1;
+    while (1)
+    {
+        if(zigb==0){
+        LCD_setCursor(0,1);
+        LCD_writeStr("--WAIT ZIGBEE START--");
+        start=0;
+        }
+        if(zigb==1&&start==0)
+        {
+            LCD_clearScreen();
+            LCD_setCursor(0,1);
+            LCD_writeStr("----ZIGBEE START----");
+            start=1;
+            vTaskDelay(pdMS_TO_TICKS(2000));
+            LCD_clearScreen();
+        }
+        vTaskDelay(pdMS_TO_TICKS(100));
 
+    }
+    
+}
 
-esp_err_t bmx280_dev_init(bmx280_t** bmx280,i2c_master_bus_handle_t bus_handle)
+esp_err_t bmx280_dev_init(bmx280_t **bmx280, i2c_master_bus_handle_t bus_handle)
 {
     *bmx280 = bmx280_create_master(bus_handle);
-    if (!*bmx280) { 
+    if (!*bmx280)
+    {
         ESP_LOGE("test", "Could not create bmx280 driver.");
         return ESP_FAIL;
     }
-    
+
     ESP_ERROR_CHECK(bmx280_init(*bmx280));
     bmx280_config_t bmx_cfg = BMX280_DEFAULT_CONFIG;
     ESP_ERROR_CHECK(bmx280_configure(*bmx280, &bmx_cfg));
     return ESP_OK;
 }
 
-
-
-void bmp280(){
-  float temp, pres, hum;
-  while(1){
-    do {
-      vTaskDelay(pdMS_TO_TICKS(1));
-    } while(bmx280_isSampling(bmx280)!=false);
-    ESP_ERROR_CHECK( bmx280_readoutFloat(bmx280, &temp, &pres, &hum));
-    pres=pres/1000;
-    meanings.humidity =hum;
-    meanings.pressure =  pres;
-    meanings.tempurature = temp;
-    xSemaphoreGive(Semaphore_PTH);
-    vTaskDelay(pdMS_TO_TICKS(100));
-  }
+void bmp280()
+{
+    float temp, pres, hum;
+    while (1)
+    {
+        do
+        {
+            vTaskDelay(pdMS_TO_TICKS(1));
+        } while (bmx280_isSampling(bmx280) != false);
+        ESP_ERROR_CHECK(bmx280_readoutFloat(bmx280, &temp, &pres, &hum));
+        if (temp > 0 && pres > 0 && hum > 0)
+        {
+            pres = pres / 1000;
+            meanings.humidity = hum;
+            meanings.pressure = pres;
+            meanings.tempurature = temp;
+            Flags.PTHFlag = 1;
+        }
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
 }
 
 void mhz_init()
 {
-  int ret;
+    int ret;
     const uart_config_t uart_config = {
         .baud_rate = 9600,
         .data_bits = UART_DATA_8_BITS,
@@ -612,69 +877,77 @@ void mhz_init()
         .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
         .source_clk = UART_SCLK_DEFAULT,
     };
-   ret= uart_param_config(UART_NUM_1, &uart_config);
-   ESP_LOGI(TAG,"art_param_config: %u  ", ret );
-   ret=  uart_set_pin(UART_NUM_1, TXD_PIN, RXD_PIN, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE); 
-   ESP_LOGI(TAG,"uart_set_pin: %u  ", ret );  
-   ret=  uart_driver_install(UART_NUM_1, RX_BUF_SIZE * 2, RX_BUF_SIZE * 2, 0, NULL, 0);
- ESP_LOGI(TAG,"uart_driver_install: %u  ", ret );
+    ret = uart_param_config(UART_NUM_1, &uart_config);
+    ESP_LOGI(TAG, "art_param_config: %u  ", ret);
+    ret = uart_set_pin(UART_NUM_1, TXD_PIN, RXD_PIN, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+    ESP_LOGI(TAG, "uart_set_pin: %u  ", ret);
+    ret = uart_driver_install(UART_NUM_1, RX_BUF_SIZE * 2, RX_BUF_SIZE * 2, 0, NULL, 0);
+    ESP_LOGI(TAG, "uart_driver_install: %u  ", ret);
 }
 
-void tx_mhz(){
-  while(1){
-int ret;
-ret=uart_write_bytes(UART_NUM_1,CO2req,sizeof(CO2req) );
-ESP_LOGI(TAG,"uart_write_bytes: %u  ", ret );
-vTaskDelay(5000 / portTICK_PERIOD_MS);
+void tx_mhz()
+{
+    vTaskDelay(60000 / portTICK_PERIOD_MS);
+    while (1)
+    {
+        int ret;
+        ret = uart_write_bytes(UART_NUM_1, CO2req, sizeof(CO2req));
+        ESP_LOGI(TAG, "uart_write_bytes: %u  ", ret);
+        vTaskDelay(5000 / portTICK_PERIOD_MS);
+    }
 }
-
-
-
-}
-void rx_mhz() {
+void rx_mhz()
+{
     uint8_t buf[9];
-    while(1) {
+    while (1)
+    {
         int ret = uart_read_bytes(UART_NUM_1, buf, sizeof(buf), 500);
-        if (ret == sizeof(buf)) {
+        if (ret == sizeof(buf))
+        {
             uint8_t checksum = 0;
-            for (int i = 1; i < 8; i++) {
+            for (int i = 1; i < 8; i++)
+            {
                 checksum += buf[i];
             }
             checksum = 0xFF - checksum + 1;
-            if (checksum == buf[8]) {
-                meanings.CO2_value = (buf[2] << 8) | buf[3];
-                ESP_LOGI(TAG, "CO2: %u ppm", meanings.CO2_value);
-                xSemaphoreGive(Semaphore_CO2);
-            } else {
+            if (checksum == buf[8])
+            {
+                int raw_co2 = (buf[2] << 8) | buf[3];
+                if (raw_co2 > 1 && raw_co2 < 5000 && raw_co2 != 500)
+                {
+                    meanings.CO2_value = (buf[2] << 8) | buf[3];
+                    ESP_LOGI(TAG, "CO2: %u ppm", meanings.CO2_value);
+                    Flags.Co2Flag = 1;
+                }
+            }
+            else
+            {
                 ESP_LOGE(TAG, "CO2 checksum error");
             }
-        } else if (ret > 0) {
+        }
+        else if (ret > 0)
+        {
             ESP_LOGE(TAG, "Incomplete CO2 data: %d bytes", ret);
         }
         vTaskDelay(pdMS_TO_TICKS(100));
     }
 }
 
-
-
-static void button_single_click_cb(void *arg,void *usr_data)
+static void button_single_click_cb(void *arg, void *usr_data)
 {
     int i;
-    i=usr_data;
-    ESP_LOGI(TAG, "BUTTON_SINGLE_CLICK %u",i);
-    xQueueSendFromISR(QueueSinglePressButton, &i,1);
+    i = usr_data;
+    ESP_LOGI(TAG, "BUTTON_SINGLE_CLICK %u", i);
+   Button_Single_Click[i] = 1;
 }
 
-static void BUTTON_LONG_PRESS_HOLD_cb(void *arg,void *usr_data)
+static void BUTTON_LONG_PRESS_HOLD_cb(void *arg, void *usr_data)
 {
     int i;
-    i=usr_data;
-    ESP_LOGI(TAG, "BUTTON_LONG_PRESS_HOLD %u",i);
-    xQueueSendFromISR(QueueLongPressButton, &i,1);
+    i = usr_data;
+    ESP_LOGI(TAG, "BUTTON_LONG_PRESS_HOLD %u", i);
+    Button_Longe_Click[i]=1;
 }
-
-
-
 
 void app_main(void)
 {
@@ -684,134 +957,148 @@ void app_main(void)
     };
     ESP_ERROR_CHECK(nvs_flash_init());
     ESP_ERROR_CHECK(esp_zb_platform_config(&config));
-    ESP_ERROR_CHECK(esp_event_loop_create_default() );
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
 #if RTCI2C_LIBRARY_I2C_BUS_INIT
-   /* Allow the rtci2c library to initialize the i2c bus */
-   config.port = ESP_I2C_PORT;
-   config.pin_sda = ESP_I2C_SDA;
-   config.pin_scl = ESP_I2C_SCL;
+    /* Allow the rtci2c library to initialize the i2c bus */
+    config.port = ESP_I2C_PORT;
+    config.pin_sda = ESP_I2C_SDA;
+    config.pin_scl = ESP_I2C_SCL;
 
-   #else
-   /* Initialize the i2c bus the way we want. Optionally keep the "bus"
-      pointer to allow the use of the same bus instance for other i2c
-      device communication. */
-   i2c_master_bus_config_t bus_cfg = {
-      .clk_source = I2C_CLK_SRC_DEFAULT,
-      .i2c_port = ESP_I2C_PORT, 
-      .sda_io_num = ESP_I2C_SDA,
-      .scl_io_num = ESP_I2C_SCL,
-      .glitch_ignore_cnt = 7,
-      .flags.enable_internal_pullup = true,      
-   };
- if(i2c_new_master_bus(&bus_cfg, &i2c_bus) != ESP_OK)
-   {
-      ESP_LOGE(TAG, "Failed to initialize I2C bus");
-   }
-   HW_84_config.bus = &i2c_bus;
-   #endif
-LCD_init(LCD_ADDR, ESP_I2C_SDA, ESP_I2C_SCL, LCD_COLS, LCD_ROWS,i2c_bus);
+#else
+    /* Initialize the i2c bus the way we want. Optionally keep the "bus"
+       pointer to allow the use of the same bus instance for other i2c
+       device communication. */
+    i2c_master_bus_config_t bus_cfg = {
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .i2c_port = ESP_I2C_PORT,
+        .sda_io_num = ESP_I2C_SDA,
+        .scl_io_num = ESP_I2C_SCL,
+        .glitch_ignore_cnt = 7,
+        .flags.enable_internal_pullup = true,
+    };
+    if (i2c_new_master_bus(&bus_cfg, &i2c_bus) != ESP_OK)
+    {
+        ESP_LOGE(TAG, "Failed to initialize I2C bus");
+    }
+    HW_84_config.bus = &i2c_bus;
+#endif
+    LCD_init(LCD_ADDR, ESP_I2C_SDA, ESP_I2C_SCL, LCD_COLS, LCD_ROWS, i2c_bus);
 
-ESP_ERROR_CHECK(bmx280_dev_init(&bmx280,i2c_bus));
-ESP_ERROR_CHECK(bmx280_setMode(bmx280, BMX280_MODE_CYCLE));
+    ESP_ERROR_CHECK(bmx280_dev_init(&bmx280, i2c_bus));
+    ESP_ERROR_CHECK(bmx280_setMode(bmx280, BMX280_MODE_CYCLE));
+
+    mhz_init();
+
+    button_config_t gpio_btn_UP_cfg = {
+        .type = BUTTON_TYPE_GPIO,
+        .long_press_time = CONFIG_BUTTON_LONG_PRESS_TIME_MS,
+        .short_press_time = CONFIG_BUTTON_SHORT_PRESS_TIME_MS,
+        .gpio_button_config = {
+            .gpio_num = UP_BUTTON_GPIO,
+            .active_level = 0,
+        },
+    };
+
+    button_config_t gpio_btn_DWN_cfg = {
+        .type = BUTTON_TYPE_GPIO,
+        .long_press_time = CONFIG_BUTTON_LONG_PRESS_TIME_MS,
+        .short_press_time = CONFIG_BUTTON_SHORT_PRESS_TIME_MS,
+        .gpio_button_config = {
+            .gpio_num = DWN_BUTTON_GPIO,
+            .active_level = 0,
+        },
+    };
+
+    button_config_t gpio_btn_LFT_cfg = {
+        .type = BUTTON_TYPE_GPIO,
+        .long_press_time = CONFIG_BUTTON_LONG_PRESS_TIME_MS,
+        .short_press_time = CONFIG_BUTTON_SHORT_PRESS_TIME_MS,
+        .gpio_button_config = {
+            .gpio_num = LFT_BUTTON_GPIO,
+            .active_level = 0,
+        },
+    };
+
+    button_config_t gpio_btn_RHT_cfg = {
+        .type = BUTTON_TYPE_GPIO,
+        .long_press_time = CONFIG_BUTTON_LONG_PRESS_TIME_MS,
+        .short_press_time = CONFIG_BUTTON_SHORT_PRESS_TIME_MS,
+        .gpio_button_config = {
+            .gpio_num = RHT_BUTTON_GPIO,
+            .active_level = 0,
+        },
+    };
+
+    button_config_t gpio_btn_MID_cfg = {
+        .type = BUTTON_TYPE_GPIO,
+        .long_press_time = CONFIG_BUTTON_LONG_PRESS_TIME_MS,
+        .short_press_time = CONFIG_BUTTON_SHORT_PRESS_TIME_MS,
+        .gpio_button_config = {
+            .gpio_num = MID_BUTTON_GPIO,
+            .active_level = 0,
+        },
+    };
+
+    button_event_config_t cfg = {
+        .event = BUTTON_LONG_PRESS_START,
+        .event_data.long_press.press_time = 2000,
+    };
+    button_handle_t gpio_btn_UP = iot_button_create(&gpio_btn_UP_cfg);
+    button_handle_t gpio_btn_DWN = iot_button_create(&gpio_btn_DWN_cfg);
+    button_handle_t gpio_btn_LFT = iot_button_create(&gpio_btn_LFT_cfg);
+    button_handle_t gpio_btn_RHT = iot_button_create(&gpio_btn_RHT_cfg);
+    button_handle_t gpio_btn_MID = iot_button_create(&gpio_btn_MID_cfg);
+    iot_button_register_cb(gpio_btn_UP, BUTTON_SINGLE_CLICK, button_single_click_cb, 1);
+    iot_button_register_cb(gpio_btn_DWN, BUTTON_SINGLE_CLICK, button_single_click_cb, 2);
+    iot_button_register_cb(gpio_btn_LFT, BUTTON_SINGLE_CLICK, button_single_click_cb, 3);
+    iot_button_register_cb(gpio_btn_RHT, BUTTON_SINGLE_CLICK, button_single_click_cb, 4);
+    iot_button_register_cb(gpio_btn_MID, BUTTON_SINGLE_CLICK, button_single_click_cb, 5);
+
+    iot_button_register_cb(gpio_btn_UP, BUTTON_LONG_PRESS_HOLD, BUTTON_LONG_PRESS_HOLD_cb, 1);
+    iot_button_register_cb(gpio_btn_DWN, BUTTON_LONG_PRESS_HOLD, BUTTON_LONG_PRESS_HOLD_cb, 2);
+    iot_button_register_cb(gpio_btn_LFT, BUTTON_LONG_PRESS_HOLD, BUTTON_LONG_PRESS_HOLD_cb, 3);
+    iot_button_register_cb(gpio_btn_RHT, BUTTON_LONG_PRESS_HOLD, BUTTON_LONG_PRESS_HOLD_cb, 4);
+    iot_button_register_cb(gpio_btn_MID, BUTTON_LONG_PRESS_START, BUTTON_LONG_PRESS_HOLD_cb, 5);
 
 
-mhz_init();
+    StartTime=read_nvs_int("StartTime");
+    EndTime=read_nvs_int("EndTime");
+    WorkNight=read_nvs_int("WorkNight");
+    NightDispOn=read_nvs_int("NightDispOn");
+    freqZigbee=read_nvs_int("freqZigbee");
+    freqDisp=read_nvs_int("freqDisp");
+    cooler=read_nvs_int("cooler");
+    freqCooler=read_nvs_int("freqCooler");
+        MenuItem items[] = {
+        {"StartTime", StartTime, 0, 24, 1, 0},
+        {"EndTime", EndTime, 0, 24, 1, 0},
+        {"WorkNight", WorkNight, 0, 1, 1, 0},
+        {"NightDispOn", NightDispOn, 0, 1, 1, 0},
+        {"freqZigbee", freqZigbee, 0, 180, 1, 0},
+        {"freqDisp", freqDisp, 0, 180, 1, 0},
+        {"cooler", cooler, 0, 1, 1, 0},
+        {"freqCooler", freqCooler, 0, 180, 1, 0},
+    };
 
-button_config_t gpio_btn_UP_cfg = {
-    .type = BUTTON_TYPE_GPIO,
-    .long_press_time = CONFIG_BUTTON_LONG_PRESS_TIME_MS,
-    .short_press_time = CONFIG_BUTTON_SHORT_PRESS_TIME_MS,
-    .gpio_button_config = {
-        .gpio_num = UP_BUTTON_GPIO,
-        .active_level = 0,
-    },
-};
+    menu_items = items;
+    menu_items_count = sizeof(items) / sizeof(MenuItem);
+    esp_zb_set_trace_level_mask(ESP_ZB_TRACE_LEVEL_DEBUG, ESP_ZB_TRACE_SUBSYSTEM_ZBDIRECT);
+    
+    LCD_createCustomChar(0, customChar0);
+    LCD_createCustomChar(1, customChar1);
+    LCD_createCustomChar(2, customChar2);
+    LCD_createCustomChar(3, customChar3);
+    LCD_createCustomChar(4, customChar4);
+    LCD_createCustomChar(5, customChar5);
+    LCD_createCustomChar(6, customChar6);
+    LCD_createCustomChar(7, customChar7);
 
-button_config_t gpio_btn_DWN_cfg = {
-    .type = BUTTON_TYPE_GPIO,
-    .long_press_time = CONFIG_BUTTON_LONG_PRESS_TIME_MS,
-    .short_press_time = CONFIG_BUTTON_SHORT_PRESS_TIME_MS,
-    .gpio_button_config = {
-        .gpio_num = DWN_BUTTON_GPIO,
-        .active_level = 0,
-    },
-};
-
-button_config_t gpio_btn_LFT_cfg = {
-    .type = BUTTON_TYPE_GPIO,
-    .long_press_time = CONFIG_BUTTON_LONG_PRESS_TIME_MS,
-    .short_press_time = CONFIG_BUTTON_SHORT_PRESS_TIME_MS,
-    .gpio_button_config = {
-        .gpio_num = LFT_BUTTON_GPIO,
-        .active_level = 0,
-    },
-};
-
-button_config_t gpio_btn_RHT_cfg = {
-    .type = BUTTON_TYPE_GPIO,
-    .long_press_time = CONFIG_BUTTON_LONG_PRESS_TIME_MS,
-    .short_press_time = CONFIG_BUTTON_SHORT_PRESS_TIME_MS,
-    .gpio_button_config = {
-        .gpio_num = RHT_BUTTON_GPIO,
-        .active_level = 0,
-    },
-};
-
-button_config_t gpio_btn_MID_cfg = {
-    .type = BUTTON_TYPE_GPIO,
-    .long_press_time = CONFIG_BUTTON_LONG_PRESS_TIME_MS,
-    .short_press_time = CONFIG_BUTTON_SHORT_PRESS_TIME_MS,
-    .gpio_button_config = {
-        .gpio_num = MID_BUTTON_GPIO,
-        .active_level = 0,
-    },
-};
-
-button_event_config_t cfg = {
-    .event = BUTTON_LONG_PRESS_START,
-    .event_data.long_press.press_time = 2000,
-};
-button_handle_t gpio_btn_UP = iot_button_create(&gpio_btn_UP_cfg);
-button_handle_t gpio_btn_DWN = iot_button_create(&gpio_btn_DWN_cfg);
-button_handle_t gpio_btn_LFT = iot_button_create(&gpio_btn_LFT_cfg);
-button_handle_t gpio_btn_RHT = iot_button_create(&gpio_btn_RHT_cfg);
-button_handle_t gpio_btn_MID = iot_button_create(&gpio_btn_MID_cfg);
-iot_button_register_cb(gpio_btn_UP, BUTTON_SINGLE_CLICK, button_single_click_cb,1);
-iot_button_register_cb(gpio_btn_DWN, BUTTON_SINGLE_CLICK, button_single_click_cb,2);
-iot_button_register_cb(gpio_btn_LFT, BUTTON_SINGLE_CLICK, button_single_click_cb,3);
-iot_button_register_cb(gpio_btn_RHT, BUTTON_SINGLE_CLICK, button_single_click_cb,4);
-iot_button_register_cb(gpio_btn_MID, BUTTON_SINGLE_CLICK, button_single_click_cb,5);
-
-iot_button_register_cb(gpio_btn_UP, BUTTON_LONG_PRESS_HOLD,BUTTON_LONG_PRESS_HOLD_cb,1);
-iot_button_register_cb(gpio_btn_DWN,BUTTON_LONG_PRESS_HOLD,BUTTON_LONG_PRESS_HOLD_cb,2);
-iot_button_register_cb(gpio_btn_LFT,BUTTON_LONG_PRESS_HOLD,BUTTON_LONG_PRESS_HOLD_cb,3);
-iot_button_register_cb(gpio_btn_RHT,BUTTON_LONG_PRESS_HOLD,BUTTON_LONG_PRESS_HOLD_cb,4);
-iot_button_register_cb(gpio_btn_MID,BUTTON_LONG_PRESS_START,BUTTON_LONG_PRESS_HOLD_cb,5);
-
-
- Semaphore_CO2 = xSemaphoreCreateBinary();
- Semaphore_PTH = xSemaphoreCreateBinary();
-QueueSinglePressButton = xQueueCreate( 5, sizeof( int ) );
-QueueLongPressButton = xQueueCreate( 5, sizeof( int ) );
-
-esp_zb_set_trace_level_mask(ESP_ZB_TRACE_LEVEL_DEBUG,ESP_ZB_TRACE_SUBSYSTEM_ZBDIRECT);
- LCD_createCustomChar(0,customChar0);
- LCD_createCustomChar(1,customChar1);
- LCD_createCustomChar(2,customChar2);
- LCD_createCustomChar(3,customChar3);
- LCD_createCustomChar(4,customChar4);
- LCD_createCustomChar(5,customChar5);
- LCD_createCustomChar(6,customChar6);
- LCD_createCustomChar(7,customChar7);
-
-xTaskCreate(&LCD_DemoTask, "LCD", 2048, NULL, 2, NULL);
-xTaskCreate(HW_84, "HW_84", 8192, NULL, 3, NULL);
-xTaskCreate(bmp280, "BME280", 2048, NULL, 4, NULL);
-xTaskCreate(tx_mhz, "tx_mhz", 8192, NULL, 5, NULL);
-xTaskCreate(rx_mhz, "rx_mhz", 8192, NULL,6, NULL);
-xTaskCreate(print_data, "data", 8192, NULL, 7, NULL);
-vTaskDelay(2000 / portTICK_PERIOD_MS);
-xTaskCreate(zigbee_main, "Zigbee_main", 8192, NULL,8, NULL);
+    xTaskCreate(LCD_ValueTask, "LCDValue", 4096, NULL, 1, NULL);
+    xTaskCreate(LCD_MenuTask, "LCDMenu", 4096, NULL, 2, NULL);
+    xTaskCreate(HW_84, "HW_84", 8192, NULL, 3, NULL);
+    xTaskCreate(bmp280, "BME280", 2048, NULL, 4, NULL);
+    xTaskCreate(tx_mhz, "tx_mhz", 8192, NULL, 5, NULL);
+    xTaskCreate(rx_mhz, "rx_mhz", 8192, NULL, 6, NULL);
+    xTaskCreate(print_data, "data", 8192, NULL, 7, NULL);
+    xTaskCreate(update_attribute, "Update_attribute_value", 4096, NULL, 8, NULL);
 }
-
-
