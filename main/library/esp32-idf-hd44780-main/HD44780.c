@@ -191,3 +191,8 @@ void LCD_writeCustomChar(uint8_t num) {
     // Отправляем код символа (0x00-0x07 соответствует пользовательским символам 0-7)
     LCD_writeByte(num, LCD_WRITE);
 }
+void LCD_writeInt(int num) {
+    char buffer[12]; // Буфер для хранения строкового представления числа (макс 11 символов для 32-битного int)
+    snprintf(buffer, sizeof(buffer), "%d", num); // Безопасное преобразование числа в строку
+    LCD_writeStr(buffer); // Используем существующую функцию вывода строки
+}
