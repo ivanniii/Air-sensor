@@ -9,3 +9,6 @@ void LCD_writeStr(char* str);
 void LCD_createCustomChar(uint8_t num, const uint8_t *data);
 void LCD_writeCustomChar(uint8_t num);
 void LCD_writeInt(int num);
+void LCD_backlightOn(void);
+void LCD_backlightOff(void);
+void LCD_toggleBacklight(void);

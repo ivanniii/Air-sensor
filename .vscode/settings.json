@@ -96,7 +96,10 @@
         "esp_zigbee_ha_standard.h": "c",
         "string": "c",
         "ratio": "c",
-        "type_traits": "c"
+        "type_traits": "c",
+        "deque": "cpp",
+        "list": "cpp",
+        "unordered_map": "cpp"
     },
     "idf.flashType": "UART"
 }

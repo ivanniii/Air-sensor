@@ -88,9 +88,9 @@ struct flags
     bool LcdValue;
     bool Co2Flag;
     bool PTHFlag;
+    bool LCDStatus;
+    bool Start;
 };
-
-
 
 typedef struct
 {
@@ -104,7 +104,6 @@ typedef struct
 
 MenuItem *menu_items = NULL;
 static size_t menu_items_count = 0;
-
 
 struct indications meanings;
 struct flags Flags;
@@ -170,53 +169,62 @@ static float zb_co2_to_s16(int co2)
     return (float_value);
 }
 
-void write_nvs_int(const char* key, int value){
+void write_nvs_int(const char *key, int value)
+{
     nvs_handle_t my_handle;
     esp_err_t err;
 
     // Открываем раздел NVS для записи
     err = nvs_open("nvs", NVS_READWRITE, &my_handle);
-    if (err != ESP_OK) {
+    if (err != ESP_OK)
+    {
         printf("Error (%s) opening NVS handle!\n", esp_err_to_name(err));
         return;
     }
 
     // Записываем целочисленное значение
     err = nvs_set_i32(my_handle, key, value);
-    if (err != ESP_OK) {
+    if (err != ESP_OK)
+    {
         printf("Error (%s) writing value to NVS!\n", esp_err_to_name(err));
     }
 
     // Коммит изменений в NVS
     err = nvs_commit(my_handle);
-    if (err != ESP_OK) {
+    if (err != ESP_OK)
+    {
         printf("Error (%s) committing changes to NVS!\n", esp_err_to_name(err));
     }
     // Закрываем NVS
     nvs_close(my_handle);
 }
 
-int read_nvs_int(const char* key){
+int read_nvs_int(const char *key)
+{
     nvs_handle_t my_handle;
-    int value ; // Инициализируем значение по умолчанию
+    int value; // Инициализируем значение по умолчанию
     esp_err_t err;
 
     // Открываем раздел NVS для чтения
     err = nvs_open("nvs", NVS_READONLY, &my_handle);
-    if (err != ESP_OK) {
+    if (err != ESP_OK)
+    {
         printf("Error (%s) opening NVS handle!\n", esp_err_to_name(err));
         return value;
     }
 
     // Читаем целочисленное значение
     err = nvs_get_i32(my_handle, key, &value);
-    if (err == ESP_OK){
+    if (err == ESP_OK)
+    {
         printf("Read from NVS: %d\n", value);
     }
-    else if (err == ESP_ERR_NVS_NOT_FOUND){
+    else if (err == ESP_ERR_NVS_NOT_FOUND)
+    {
         printf("The value is not initialized yet!\n");
     }
-    else{
+    else
+    {
         printf("Error (%s) reading!\n", esp_err_to_name(err));
     }
 
@@ -394,52 +402,8 @@ void zigbee_main()
     menu_items = items;
     menu_items_count = sizeof(items) / sizeof(MenuItem);
     esp_zb_stack_main_loop();
-    
 }
 
-void update_attribute()
-{
-    
-    while (1)
-    {
-        if (zigb == 0 && Flags.PTHFlag == 1 && Flags.Co2Flag == 1)
-        {
-            xTaskCreate(zigbee_main, "Zigbee_main", 8192, NULL, 9, NULL);
-            zigb=1;
-        }
-        if (zigb == 1)
-        {
-            int16_t temp_ = zb_temperature_to_s16(meanings.tempurature);
-            int16_t pres_ = zb_pressure_to_s16(meanings.pressure);
-            uint16_t hum_ = zb_humidity_to_s16(meanings.humidity);
-            float co2_ = zb_co2_to_s16(meanings.CO2_value);
-            ESP_LOGI(TAG, "CO2: %.10f  ", co2_);
-            ESP_LOGI(TAG, "HUMIDITY: %u  ", hum_);
-            if (Flags.PTHFlag == 1 )
-            {
-                esp_zb_zcl_status_t state_tmp = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_TEMP_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_TEMP_MEASUREMENT_VALUE_ID, &temp_, false);
-                ESP_LOGI(TAG, "Temp status: 0x%X", state_tmp);
-
-                esp_zb_zcl_status_t state_hum = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_REL_HUMIDITY_MEASUREMENT_VALUE_ID, &hum_, false);
-                ESP_LOGI(TAG, "Hum status: 0x%X", state_hum);
-
-                esp_zb_zcl_status_t state_press = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_VALUE_ID, &pres_, false);
-                ESP_LOGI(TAG, "Press status: 0x%X", state_press);
-                Flags.PTHFlag =0;
-            }
-
-            if (Flags.Co2Flag == 1)
-            {
-                esp_zb_zcl_status_t state_CO2 = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_CARBON_DIOXIDE_MEASUREMENT_MEASURED_VALUE_ID, &co2_, false);
-                ESP_LOGI(TAG, "CO2 status: 0x%X", state_CO2);
-                Flags.Co2Flag =0;
-            }
-
-             vTaskDelay(pdMS_TO_TICKS(freqZigbee*1000-100));
-        }
-         vTaskDelay(pdMS_TO_TICKS(100));
-    }
-}
 
 void HW_84()
 {
@@ -683,13 +647,14 @@ void print_number(int number, int column, int line)
 
 void LCD_MenuTask(void *param)
 {
+    Flags.MenuMod = 0;
     int page = 0;
     char buf[256];
     static int current_selection = 0; // Добавлено
 
     while (true)
     {
-        
+
         if (Flags.MenuMod == 0 && Button_Longe_Click[5] == 1)
         {
             Flags.MenuMod = 1;
@@ -703,15 +668,19 @@ void LCD_MenuTask(void *param)
             {
                 if (menu_items[i].upd == 1)
                 {
-                    write_nvs_int(menu_items[i].name,menu_items[i].value);    
+                    write_nvs_int(menu_items[i].name, menu_items[i].value);
                     menu_items[i].upd = 0;
                 }
             }
+            LCD_clearScreen();
+            LCD_setCursor(0, 2);
+            LCD_writeStr("----SETING SAVE!----");
+             vTaskDelay(pdMS_TO_TICKS(2000));
+            LCD_clearScreen();
             Button_Longe_Click[5] = 0;
             Flags.MenuMod = 0;
             page = 0;
             current_selection = 0;
-            LCD_clearScreen();
         }
         if (Flags.MenuMod == 1 && Flags.MenuUPD == 1)
         {
@@ -721,7 +690,7 @@ void LCD_MenuTask(void *param)
                 LCD_setCursor(1, i - (page * 4));
                 snprintf(buf, sizeof(buf), "%s:", menu_items[i].name);
                 ESP_LOGI(TAG, "DIDIDIIDIDID: %s  ", buf);
-                 ESP_LOGI(TAG, "DIDIDIIDIDID: %d  ", menu_items[i].value);
+                ESP_LOGI(TAG, "DIDIDIIDIDID: %d  ", menu_items[i].value);
                 LCD_writeStr(buf);
                 LCD_setCursor(17, i - (page * 4));
                 LCD_writeInt(menu_items[i].value);
@@ -731,9 +700,10 @@ void LCD_MenuTask(void *param)
                     LCD_writeChar('>');
                 }
             }
+            vTaskDelay(pdMS_TO_TICKS(100));
             Flags.MenuUPD = 0;
         }
-        if (Button_Single_Click[1]==1)
+        if (Button_Single_Click[1] == 1)
         {
             current_selection = current_selection - 1;
             if (current_selection < 0)
@@ -748,7 +718,6 @@ void LCD_MenuTask(void *param)
             Flags.MenuUPD = 1;
             Button_Single_Click[1] = 0;
         }
-        
 
         if (Button_Single_Click[2] == 1)
         {
@@ -767,15 +736,15 @@ void LCD_MenuTask(void *param)
         }
         if (Button_Single_Click[3] == 1)
         {
-            if ((menu_items[current_selection + page * 4].value -menu_items[current_selection + page * 4].step ) <= menu_items[current_selection + page * 4].min-1 && Button_Single_Click[3] == 1)
+            if ((menu_items[current_selection + page * 4].value - menu_items[current_selection + page * 4].step) <= menu_items[current_selection + page * 4].min - 1 && Button_Single_Click[3] == 1)
             {
-                menu_items[current_selection + page * 4].value =  menu_items[current_selection + page * 4].max;
+                menu_items[current_selection + page * 4].value = menu_items[current_selection + page * 4].max;
                 Button_Single_Click[3] = 0;
                 Flags.MenuUPD = 1;
                 menu_items[current_selection + page * 4].upd = 1;
             }
-        
-            if ((menu_items[current_selection + page * 4].value -menu_items[current_selection + page * 4].step ) >= menu_items[current_selection + page * 4].min&&Button_Single_Click[3] == 1)
+
+            if ((menu_items[current_selection + page * 4].value - menu_items[current_selection + page * 4].step) >= menu_items[current_selection + page * 4].min && Button_Single_Click[3] == 1)
             {
                 menu_items[current_selection + page * 4].value = menu_items[current_selection + page * 4].value - menu_items[current_selection + page * 4].step;
                 Button_Single_Click[3] = 0;
@@ -785,14 +754,14 @@ void LCD_MenuTask(void *param)
         }
         if (Button_Single_Click[4] == 1)
         {
-            if ((menu_items[current_selection + page * 4].value + menu_items[current_selection + page * 4].step) >= menu_items[current_selection + page * 4].max+1&&Button_Single_Click[4] == 1)
+            if ((menu_items[current_selection + page * 4].value + menu_items[current_selection + page * 4].step) >= menu_items[current_selection + page * 4].max + 1 && Button_Single_Click[4] == 1)
             {
                 menu_items[current_selection + page * 4].value = menu_items[current_selection + page * 4].min;
                 Button_Single_Click[4] = 0;
                 Flags.MenuUPD = 1;
                 menu_items[current_selection + page * 4].upd = 1;
             }
-            if ((menu_items[current_selection + page * 4].value + menu_items[current_selection + page * 4].step) <= menu_items[current_selection + page * 4].max&&Button_Single_Click[4] == 1)
+            if ((menu_items[current_selection + page * 4].value + menu_items[current_selection + page * 4].step) <= menu_items[current_selection + page * 4].max && Button_Single_Click[4] == 1)
             {
                 menu_items[current_selection + page * 4].value = menu_items[current_selection + page * 4].value + menu_items[current_selection + page * 4].step;
                 Button_Single_Click[4] = 0;
@@ -806,29 +775,136 @@ void LCD_MenuTask(void *param)
 
 void LCD_ValueTask()
 {
-    int start=1;
+    int temp, hum, pres, co2__;
+    int start = 1;
     while (1)
     {
-        if(zigb==0){
-        LCD_setCursor(0,1);
-        LCD_writeStr("--WAIT ZIGBEE START--");
-        start=0;
+        if (zigb == 0)
+        {
+            LCD_setCursor(0, 1);
+            LCD_writeStr("-WAIT ZIGBEE START-");
+            start = 0;
         }
-        if(zigb==1&&start==0)
+        if (zigb == 1 && start == 0)
         {
             LCD_clearScreen();
-            LCD_setCursor(0,1);
-            LCD_writeStr("----ZIGBEE START----");
-            start=1;
+            LCD_setCursor(0, 1);
+            LCD_writeStr("-ZIGBEE START!-");
+            start = 1;
             vTaskDelay(pdMS_TO_TICKS(2000));
             LCD_clearScreen();
         }
-        vTaskDelay(pdMS_TO_TICKS(100));
+        if ((zigb == 1 && menu_items[0].value <= meanings.Hour && menu_items[1].value >= meanings.Hour && Flags.MenuMod == 0) || (menu_items[2].value == 1 && menu_items[3].value == 1 && Flags.MenuMod == 0 &&zigb == 1))
+        {
+            Flags.LcdValue = 1;
+            temp=meanings.tempurature;
+            hum=meanings.humidity;
+            pres=meanings.pressure;
+            co2__=meanings.CO2_value;
+            LCD_clearScreen();
+            print_number(co2__, 10, 0);
+            LCD_setCursor(14, 0);
+            LCD_writeStr("CO2");
+            LCD_setCursor(14, 1);
+            LCD_writeStr("in PPM");
+            if (co2__ > 1500)
+            {
+                for (int i = 0; i < 6; i++)
+                {
+                    LCD_backlightOff();
+                    LCD_toggleBacklight();
+                    vTaskDelay(pdMS_TO_TICKS(500));
+                    LCD_backlightOn();
+                    LCD_toggleBacklight();
+                    vTaskDelay(pdMS_TO_TICKS(500));
+                }
+            }
+            vTaskDelay(pdMS_TO_TICKS(5000));
 
+            LCD_clearScreen();
+            print_number(temp, 4, 0);
+            LCD_setCursor(8, 0);
+            LCD_writeStr("temperature");
+            LCD_setCursor(8, 1);
+            LCD_writeStr("in Celsius");
+            vTaskDelay(pdMS_TO_TICKS(5000));
+
+            LCD_clearScreen();
+            print_number(hum, 4, 0);
+            LCD_setCursor(8, 0);
+            LCD_writeStr("humidity");
+            LCD_setCursor(8, 1);
+            LCD_writeStr("in percentag");
+            vTaskDelay(pdMS_TO_TICKS(5000));
+
+            LCD_clearScreen();
+            print_number(pres, 7, 0);
+            LCD_setCursor(11, 0);
+            LCD_writeStr("pressure");
+            LCD_setCursor(11, 1);
+            LCD_writeStr("in mm mer");
+            vTaskDelay(pdMS_TO_TICKS(5000));
+            LCD_clearScreen();
+            Flags.LcdValue = 0;
+            vTaskDelay(pdMS_TO_TICKS(menu_items[5].value * 1000 - 100));
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(100));
     }
-    
 }
 
+void LCD_TimeTask()
+{
+    vTaskDelay(pdMS_TO_TICKS(60000));
+     vTaskDelay(pdMS_TO_TICKS(10000));
+    int hour_old=0, minute_old=0;
+    while (1)
+    {
+        if (zigb == 1 && Flags.LCDStatus==1 && Flags.MenuMod==0&& Flags.LcdValue==0 )
+        {
+            if ((hour_old != meanings.Hour ) || (minute_old != meanings.minute ))
+            {
+                LCD_clearScreen();
+                if (meanings.Hour < 10)
+                {
+                    print_number(0, 6, 0);
+                    print_number(meanings.Hour, 9, 0);
+                }
+                else
+                {
+                    print_number(meanings.Hour, 9, 0);
+                }
+
+                if (meanings.minute < 10)
+                {
+                    print_number(0, 14, 0);
+                    print_number(meanings.minute, 14, 0);
+                }
+                else
+                {
+                    print_number(meanings.minute, 14, 0);
+                }
+                hour_old=meanings.Hour;
+                minute_old=meanings.minute;
+            }
+        }
+        if((menu_items[0].value <= meanings.Hour && menu_items[1].value >= meanings.Hour && Flags.LCDStatus==0)|| (menu_items[2].value == 1 && menu_items[3].value == 1 && Flags.LCDStatus==0))
+        {
+            LCD_backlightOn();
+            LCD_toggleBacklight();
+            Flags.LCDStatus=1;
+            ESP_LOGI(TAG, "LCD_ON");
+        }
+        if(menu_items[0].value >= meanings.Hour && menu_items[1].value <= meanings.Hour && Flags.LCDStatus==1 && menu_items[2].value == 0 && menu_items[3].value == 0 )
+        {
+            LCD_backlightOff();
+            LCD_toggleBacklight();
+            Flags.LCDStatus=0;
+            ESP_LOGI(TAG, "LCD_off");
+        }
+         vTaskDelay(pdMS_TO_TICKS(100));
+    }
+}
 esp_err_t bmx280_dev_init(bmx280_t **bmx280, i2c_master_bus_handle_t bus_handle)
 {
     *bmx280 = bmx280_create_master(bus_handle);
@@ -938,7 +1014,7 @@ static void button_single_click_cb(void *arg, void *usr_data)
     int i;
     i = usr_data;
     ESP_LOGI(TAG, "BUTTON_SINGLE_CLICK %u", i);
-   Button_Single_Click[i] = 1;
+    Button_Single_Click[i] = 1;
 }
 
 static void BUTTON_LONG_PRESS_HOLD_cb(void *arg, void *usr_data)
@@ -946,7 +1022,52 @@ static void BUTTON_LONG_PRESS_HOLD_cb(void *arg, void *usr_data)
     int i;
     i = usr_data;
     ESP_LOGI(TAG, "BUTTON_LONG_PRESS_HOLD %u", i);
-    Button_Longe_Click[i]=1;
+    Button_Longe_Click[i] = 1;
+}
+
+
+void update_attribute()
+{
+
+    while (1)
+    {
+        if (zigb == 0 && Flags.PTHFlag == 1 && Flags.Co2Flag == 1)
+        {
+            xTaskCreate(zigbee_main, "Zigbee_main", 16384, NULL, 9, NULL);
+            zigb = 1;
+        }
+        if (zigb == 1)
+        {
+            int16_t temp_ = zb_temperature_to_s16(meanings.tempurature);
+            int16_t pres_ = zb_pressure_to_s16(meanings.pressure);
+            uint16_t hum_ = zb_humidity_to_s16(meanings.humidity);
+            float co2_ = zb_co2_to_s16(meanings.CO2_value);
+            ESP_LOGI(TAG, "CO2: %.10f  ", co2_);
+            ESP_LOGI(TAG, "HUMIDITY: %u  ", hum_);
+            if (Flags.PTHFlag == 1)
+            {
+                esp_zb_zcl_status_t state_tmp = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_TEMP_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_TEMP_MEASUREMENT_VALUE_ID, &temp_, false);
+                ESP_LOGI(TAG, "Temp status: 0x%X", state_tmp);
+
+                esp_zb_zcl_status_t state_hum = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_REL_HUMIDITY_MEASUREMENT_VALUE_ID, &hum_, false);
+                ESP_LOGI(TAG, "Hum status: 0x%X", state_hum);
+
+                esp_zb_zcl_status_t state_press = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_VALUE_ID, &pres_, false);
+                ESP_LOGI(TAG, "Press status: 0x%X", state_press);
+                Flags.PTHFlag = 0;
+            }
+
+            if (Flags.Co2Flag == 1)
+            {
+                esp_zb_zcl_status_t state_CO2 = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_CARBON_DIOXIDE_MEASUREMENT_MEASURED_VALUE_ID, &co2_, false);
+                ESP_LOGI(TAG, "CO2 status: 0x%X", state_CO2);
+                Flags.Co2Flag = 0;
+            }
+
+            vTaskDelay(pdMS_TO_TICKS(freqZigbee * 1000 - 100));
+        }
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
 }
 
 void app_main(void)
@@ -988,7 +1109,7 @@ void app_main(void)
     ESP_ERROR_CHECK(bmx280_setMode(bmx280, BMX280_MODE_CYCLE));
 
     mhz_init();
-
+    Flags.LCDStatus=1;
     button_config_t gpio_btn_UP_cfg = {
         .type = BUTTON_TYPE_GPIO,
         .long_press_time = CONFIG_BUTTON_LONG_PRESS_TIME_MS,
@@ -1060,16 +1181,15 @@ void app_main(void)
     iot_button_register_cb(gpio_btn_RHT, BUTTON_LONG_PRESS_HOLD, BUTTON_LONG_PRESS_HOLD_cb, 4);
     iot_button_register_cb(gpio_btn_MID, BUTTON_LONG_PRESS_START, BUTTON_LONG_PRESS_HOLD_cb, 5);
 
-
-    StartTime=read_nvs_int("StartTime");
-    EndTime=read_nvs_int("EndTime");
-    WorkNight=read_nvs_int("WorkNight");
-    NightDispOn=read_nvs_int("NightDispOn");
-    freqZigbee=read_nvs_int("freqZigbee");
-    freqDisp=read_nvs_int("freqDisp");
-    cooler=read_nvs_int("cooler");
-    freqCooler=read_nvs_int("freqCooler");
-        MenuItem items[] = {
+    StartTime = read_nvs_int("StartTime");
+    EndTime = read_nvs_int("EndTime");
+    WorkNight = read_nvs_int("WorkNight");
+    NightDispOn = read_nvs_int("NightDispOn");
+    freqZigbee = read_nvs_int("freqZigbee");
+    freqDisp = read_nvs_int("freqDisp");
+    cooler = read_nvs_int("cooler");
+    freqCooler = read_nvs_int("freqCooler");
+    MenuItem items[] = {
         {"StartTime", StartTime, 0, 24, 1, 0},
         {"EndTime", EndTime, 0, 24, 1, 0},
         {"WorkNight", WorkNight, 0, 1, 1, 0},
@@ -1083,7 +1203,7 @@ void app_main(void)
     menu_items = items;
     menu_items_count = sizeof(items) / sizeof(MenuItem);
     esp_zb_set_trace_level_mask(ESP_ZB_TRACE_LEVEL_DEBUG, ESP_ZB_TRACE_SUBSYSTEM_ZBDIRECT);
-    
+
     LCD_createCustomChar(0, customChar0);
     LCD_createCustomChar(1, customChar1);
     LCD_createCustomChar(2, customChar2);
@@ -1093,12 +1213,13 @@ void app_main(void)
     LCD_createCustomChar(6, customChar6);
     LCD_createCustomChar(7, customChar7);
 
-    xTaskCreate(LCD_ValueTask, "LCDValue", 4096, NULL, 1, NULL);
-    xTaskCreate(LCD_MenuTask, "LCDMenu", 4096, NULL, 2, NULL);
+    xTaskCreate( LCD_TimeTask, "LCDTime", 2048, NULL, 2, NULL);
+    xTaskCreate(LCD_MenuTask, "LCDMenu", 2048, NULL, 2, NULL);
+    xTaskCreate(LCD_ValueTask, "LCDValue", 2048, NULL, 2, NULL);
     xTaskCreate(HW_84, "HW_84", 8192, NULL, 3, NULL);
-    xTaskCreate(bmp280, "BME280", 2048, NULL, 4, NULL);
+    xTaskCreate(bmp280, "BME280", 8192, NULL, 4, NULL);
     xTaskCreate(tx_mhz, "tx_mhz", 8192, NULL, 5, NULL);
     xTaskCreate(rx_mhz, "rx_mhz", 8192, NULL, 6, NULL);
     xTaskCreate(print_data, "data", 8192, NULL, 7, NULL);
-    xTaskCreate(update_attribute, "Update_attribute_value", 4096, NULL, 8, NULL);
+    xTaskCreate(update_attribute, "Update_attribute_value", 8192, NULL, 8, NULL);
 }
