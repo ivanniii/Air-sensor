@@ -31,6 +31,7 @@
 #define LCD_FUNCTION_SET_4BIT 0x28 // 4-bit data, 2-line display, 5 x 7 font
 #define LCD_SET_CURSOR 0x80        // set cursor position
 
+static uint8_t backlight_state = LCD_BACKLIGHT;
 // Pin mappings
 // P0 -> RS
 // P1 -> RW
@@ -146,11 +147,10 @@ void LCD_clearScreen(void)
     vTaskDelay(2 / portTICK_PERIOD_MS); // This command takes a while to complete
 }
 
-static void LCD_writeNibble(uint8_t nibble, uint8_t mode)
-{
-    uint8_t data = (nibble & 0xF0) | mode | LCD_BACKLIGHT;
+static void LCD_writeNibble(uint8_t nibble, uint8_t mode) {
+    uint8_t data = (nibble & 0xF0) | mode | backlight_state;
     i2c_master_transmit(dev_handle, &data, 1, 2000 / portTICK_PERIOD_MS);
-    LCD_pulseEnable(data); // Clock data into LCD
+    LCD_pulseEnable(data);
 }
 
 static void LCD_writeByte(uint8_t data, uint8_t mode)
@@ -195,4 +195,22 @@ void LCD_writeInt(int num) {
     char buffer[12]; // Буфер для хранения строкового представления числа (макс 11 символов для 32-битного int)
     snprintf(buffer, sizeof(buffer), "%d", num); // Безопасное преобразование числа в строку
     LCD_writeStr(buffer); // Используем существующую функцию вывода строки
+}
+
+void LCD_backlightOn() {
+   backlight_state = 0;
+    uint8_t data = 0;
+    i2c_master_transmit(dev_handle, &data, 1, 2000 / portTICK_PERIOD_MS);
+}
+
+void LCD_backlightOff() {
+    backlight_state = LCD_BACKLIGHT;
+    uint8_t data = backlight_state;
+    i2c_master_transmit(dev_handle, &data, 1, 2000 / portTICK_PERIOD_MS); 
+}
+
+void LCD_toggleBacklight() {
+    backlight_state ^= LCD_BACKLIGHT;
+    // Обновляем состояние отправкой пустого импульса
+    LCD_writeNibble(0x00, LCD_COMMAND);
 }
