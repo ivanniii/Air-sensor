@@ -90,6 +90,7 @@ struct flags
     bool PTHFlag;
     bool LCDStatus;
     bool Start;
+    bool TimeUPD;
 };
 
 typedef struct
@@ -655,12 +656,17 @@ void LCD_MenuTask(void *param)
     while (true)
     {
 
-        if (Flags.MenuMod == 0 && Button_Longe_Click[5] == 1)
+        if (Flags.MenuMod == 0 && Button_Longe_Click[5] == 1 &&Flags.LcdValue==0)
         {
             Flags.MenuMod = 1;
             Flags.MenuUPD = 1;
             page = 0; // Сброс страницы при переключении режима
             Button_Longe_Click[5] = 0;
+            if(Flags.LCDStatus==0){
+                    LCD_backlightOn();
+                    LCD_toggleBacklight();
+            }
+             vTaskDelay(pdMS_TO_TICKS(100));
         }
         if (Flags.MenuMod == 1 && Button_Longe_Click[5] == 1)
         {
@@ -677,6 +683,12 @@ void LCD_MenuTask(void *param)
             LCD_writeStr("----SETING SAVE!----");
              vTaskDelay(pdMS_TO_TICKS(2000));
             LCD_clearScreen();
+            if(Flags.LCDStatus==0 && menu_items[3].value == 0 ){
+                    LCD_backlightOff();
+                    LCD_toggleBacklight();
+            }
+            if(Flags.LCDStatus==0 && menu_items[3].value == 1 ){Flags.LCDStatus=1;}
+            Flags.TimeUPD=1;
             Button_Longe_Click[5] = 0;
             Flags.MenuMod = 0;
             page = 0;
@@ -789,7 +801,7 @@ void LCD_ValueTask()
         {
             LCD_clearScreen();
             LCD_setCursor(0, 1);
-            LCD_writeStr("-ZIGBEE START!-");
+            LCD_writeStr("----ZIGBEE START----");
             start = 1;
             vTaskDelay(pdMS_TO_TICKS(2000));
             LCD_clearScreen();
@@ -846,6 +858,7 @@ void LCD_ValueTask()
             vTaskDelay(pdMS_TO_TICKS(5000));
             LCD_clearScreen();
             Flags.LcdValue = 0;
+            Flags.TimeUPD=1;
             vTaskDelay(pdMS_TO_TICKS(menu_items[5].value * 1000 - 100));
         }
 
@@ -856,13 +869,33 @@ void LCD_ValueTask()
 void LCD_TimeTask()
 {
     vTaskDelay(pdMS_TO_TICKS(60000));
-     vTaskDelay(pdMS_TO_TICKS(10000));
+    vTaskDelay(pdMS_TO_TICKS(10000));
     int hour_old=0, minute_old=0;
     while (1)
     {
-        if (zigb == 1 && Flags.LCDStatus==1 && Flags.MenuMod==0&& Flags.LcdValue==0 )
+        if((menu_items[0].value <= meanings.Hour && menu_items[1].value >= meanings.Hour && Flags.LCDStatus==0 && Flags.MenuMod==0)|| (menu_items[3].value == 1 && Flags.LCDStatus==0&& Flags.MenuMod==0))
         {
-            if ((hour_old != meanings.Hour ) || (minute_old != meanings.minute ))
+             vTaskDelay(pdMS_TO_TICKS(500));
+            LCD_backlightOn();
+            LCD_toggleBacklight();
+             vTaskDelay(pdMS_TO_TICKS(500));
+            Flags.LCDStatus=1;
+            ESP_LOGI(TAG, "LCD_ON");
+            Flags.TimeUPD=1;
+        }
+        if(((menu_items[0].value > meanings.Hour )|| (menu_items[1].value < meanings.Hour)) && (Flags.LCDStatus==1  && menu_items[3].value == 0&& Flags.MenuMod==0) )
+        {
+             vTaskDelay(pdMS_TO_TICKS(500));
+            LCD_backlightOff();
+            LCD_toggleBacklight();
+             vTaskDelay(pdMS_TO_TICKS(500));
+            Flags.LCDStatus=0;
+            ESP_LOGI(TAG, "LCD_off");
+            Flags.TimeUPD=0;
+        }
+        if (zigb == 1 && Flags.LCDStatus==1 && Flags.MenuMod==0&& Flags.LcdValue==0)
+        {
+            if ((hour_old != meanings.Hour ) || (minute_old != meanings.minute ) || (Flags.TimeUPD==1))
             {
                 LCD_clearScreen();
                 if (meanings.Hour < 10)
@@ -886,21 +919,8 @@ void LCD_TimeTask()
                 }
                 hour_old=meanings.Hour;
                 minute_old=meanings.minute;
+                Flags.TimeUPD=0;
             }
-        }
-        if((menu_items[0].value <= meanings.Hour && menu_items[1].value >= meanings.Hour && Flags.LCDStatus==0)|| (menu_items[2].value == 1 && menu_items[3].value == 1 && Flags.LCDStatus==0))
-        {
-            LCD_backlightOn();
-            LCD_toggleBacklight();
-            Flags.LCDStatus=1;
-            ESP_LOGI(TAG, "LCD_ON");
-        }
-        if(menu_items[0].value >= meanings.Hour && menu_items[1].value <= meanings.Hour && Flags.LCDStatus==1 && menu_items[2].value == 0 && menu_items[3].value == 0 )
-        {
-            LCD_backlightOff();
-            LCD_toggleBacklight();
-            Flags.LCDStatus=0;
-            ESP_LOGI(TAG, "LCD_off");
         }
          vTaskDelay(pdMS_TO_TICKS(100));
     }
@@ -1044,7 +1064,7 @@ void update_attribute()
             float co2_ = zb_co2_to_s16(meanings.CO2_value);
             ESP_LOGI(TAG, "CO2: %.10f  ", co2_);
             ESP_LOGI(TAG, "HUMIDITY: %u  ", hum_);
-            if (Flags.PTHFlag == 1)
+            if (Flags.PTHFlag == 1 && ((menu_items[2].value == 1) || (menu_items[0].value <= meanings.Hour && menu_items[1].value >= meanings.Hour) ) )
             {
                 esp_zb_zcl_status_t state_tmp = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_TEMP_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_TEMP_MEASUREMENT_VALUE_ID, &temp_, false);
                 ESP_LOGI(TAG, "Temp status: 0x%X", state_tmp);
@@ -1057,7 +1077,7 @@ void update_attribute()
                 Flags.PTHFlag = 0;
             }
 
-            if (Flags.Co2Flag == 1)
+            if (Flags.Co2Flag == 1 && ((menu_items[2].value == 1) || (menu_items[0].value <= meanings.Hour && menu_items[1].value >= meanings.Hour) ))
             {
                 esp_zb_zcl_status_t state_CO2 = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_CARBON_DIOXIDE_MEASUREMENT_MEASURED_VALUE_ID, &co2_, false);
                 ESP_LOGI(TAG, "CO2 status: 0x%X", state_CO2);
@@ -1110,6 +1130,7 @@ void app_main(void)
 
     mhz_init();
     Flags.LCDStatus=1;
+    Flags.MenuMod=0;
     button_config_t gpio_btn_UP_cfg = {
         .type = BUTTON_TYPE_GPIO,
         .long_press_time = CONFIG_BUTTON_LONG_PRESS_TIME_MS,
@@ -1213,7 +1234,7 @@ void app_main(void)
     LCD_createCustomChar(6, customChar6);
     LCD_createCustomChar(7, customChar7);
 
-    xTaskCreate( LCD_TimeTask, "LCDTime", 2048, NULL, 2, NULL);
+    xTaskCreate( LCD_TimeTask, "LCDTime", 2048, NULL, 3, NULL);
     xTaskCreate(LCD_MenuTask, "LCDMenu", 2048, NULL, 2, NULL);
     xTaskCreate(LCD_ValueTask, "LCDValue", 2048, NULL, 2, NULL);
     xTaskCreate(HW_84, "HW_84", 8192, NULL, 3, NULL);

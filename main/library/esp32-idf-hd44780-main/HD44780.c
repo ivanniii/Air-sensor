@@ -198,15 +198,15 @@ void LCD_writeInt(int num) {
 }
 
 void LCD_backlightOn() {
-    backlight_state = LCD_BACKLIGHT;
-    uint8_t data = backlight_state;
+   backlight_state = 0;
+    uint8_t data = 0;
     i2c_master_transmit(dev_handle, &data, 1, 2000 / portTICK_PERIOD_MS);
 }
 
 void LCD_backlightOff() {
-    backlight_state = 0;
-    uint8_t data = 0;
-    i2c_master_transmit(dev_handle, &data, 1, 2000 / portTICK_PERIOD_MS);
+    backlight_state = LCD_BACKLIGHT;
+    uint8_t data = backlight_state;
+    i2c_master_transmit(dev_handle, &data, 1, 2000 / portTICK_PERIOD_MS); 
 }
 
 void LCD_toggleBacklight() {
