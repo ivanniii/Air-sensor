@@ -28,6 +28,8 @@
 #define RHT_BUTTON_GPIO 12
 #define MID_BUTTON_GPIO 8
 
+#define CULER_GPIO 1
+
 #define portTICK_RATE_MS portTICK_PERIOD_MS
 #define portTICK_PERIOD_MS              ((TickType_t) (1000 / configTICK_RATE_HZ))
 /* Attribute values in ZCL string format
