@@ -64,9 +64,9 @@
 
 static const char *TAG_K_ZIGBEE_ED = "K_ZIGBEE_ED";
 
-#if !defined ZB_ED_ROLE
-#error Define ZB_ED_ROLE in idf.py menuconfig to compile sensor (End Device) source code.
-#endif
+// #if !defined ZB_ED_ROLE
+// #error Define ZB_ED_ROLE in idf.py menuconfig to compile sensor (End Device) source code.
+// #endif
 
 static const char *TAG = "ESP_ZB_TEMP_SENSOR";
 static i2c_master_bus_handle_t i2c_bus;
@@ -1123,7 +1123,7 @@ void app_main(void)
     }
     HW_84_config.bus = &i2c_bus;
 #endif
-    LCD_init(LCD_ADDR, ESP_I2C_SDA, ESP_I2C_SCL, LCD_COLS, LCD_ROWS, i2c_bus);
+   LCD_init(LCD_ADDR, ESP_I2C_SDA, ESP_I2C_SCL, LCD_COLS, LCD_ROWS, i2c_bus);
 
     ESP_ERROR_CHECK(bmx280_dev_init(&bmx280, i2c_bus));
     ESP_ERROR_CHECK(bmx280_setMode(bmx280, BMX280_MODE_CYCLE));
@@ -1241,6 +1241,6 @@ void app_main(void)
     xTaskCreate(bmp280, "BME280", 8192, NULL, 4, NULL);
     xTaskCreate(tx_mhz, "tx_mhz", 8192, NULL, 5, NULL);
     xTaskCreate(rx_mhz, "rx_mhz", 8192, NULL, 6, NULL);
-    xTaskCreate(print_data, "data", 8192, NULL, 7, NULL);
+   xTaskCreate(print_data, "data", 8192, NULL, 7, NULL);
     xTaskCreate(update_attribute, "Update_attribute_value", 8192, NULL, 8, NULL);
 }
