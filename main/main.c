@@ -103,8 +103,8 @@ typedef struct
     bool upd;
 } MenuItem;
 
-MenuItem *menu_items = NULL;
-static size_t menu_items_count = 0;
+MenuItem menu_items[8];
+int menu_items_count = 0;
 
 struct indications meanings;
 struct flags Flags;
@@ -115,7 +115,30 @@ bool Button_Longe_Click[5];
 #define TXD_PIN (GPIO_NUM_5)
 #define RXD_PIN (GPIO_NUM_4)
 static const int RX_BUF_SIZE = 1024;
-char CO2req[] = {0xFF, 0x01, 0x86, 0x00, 0x00, 0x00, 0x00, 0x0, 0x79};
+ char CO2req[] = {0xFF, 0x01, 0x86, 0x00, 0x00, 0x00, 0x00, 0x0, 0x79};
+//char CO2req[] = {0xFF, 0x01, 0x79, 0xA0, 0x00, 0x00, 0x00, 0x0, 0x79};
+
+#define NUM_TASKS 8
+StaticTask_t xTaskBuffer_Zigbee;
+StaticTask_t xTaskBuffer_LCDTime;
+StaticTask_t xTaskBuffer_LCDMenu;
+StaticTask_t xTaskBuffer_LCDValue;
+StaticTask_t xTaskBuffer_HW84;
+StaticTask_t xTaskBuffer_BMP280;
+StaticTask_t xTaskBuffer_TxMHZ;
+StaticTask_t xTaskBuffer_RxMHZ;
+StaticTask_t xTaskBuffer_UpdateAttr;
+
+// Выделяем память под стеки для каждой задачи
+StackType_t xStack_Zigbee[8192];       // Для Zigbee (больше памяти)
+StackType_t xStack_LCDTime[2048];
+StackType_t xStack_LCDMenu[2048];
+StackType_t xStack_LCDValue[2048];
+StackType_t xStack_HW84[4096];
+StackType_t xStack_BMP280[4096];
+StackType_t xStack_TxMHZ[4096];
+StackType_t xStack_RxMHZ[4096];
+StackType_t xStack_UpdateAttr[4096];
 
 static void bdb_start_top_level_commissioning_cb(uint8_t mode_mask)
 {
@@ -153,11 +176,10 @@ static uint16_t zb_humidity_to_s16(float humidity)
 
 static float zb_co2_to_s16(int co2)
 {
-    int int_value = co2; // Пример исходного целого числа
     float float_value = 0;
 
     // 1. Преобразование int -> float
-    float_value = (float)int_value;
+    float_value = (float)co2;
 
     // 2. Деление на 1000 (в float)
     float_value = float_value / 1000000.0f;
@@ -288,6 +310,7 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
         ESP_LOGI(TAG, "ZDO signal: %s (0x%x), status: %s", esp_zb_zdo_signal_to_string(sig_type), sig_type,
                  esp_err_to_name(err_status));
         break;
+        
     }
 }
 
@@ -359,6 +382,7 @@ static esp_zb_ep_list_t *custom_ep_list_()
 
 void zigbee_main()
 {
+    
     esp_zb_cfg_t zb_nwk_cfg = ESP_ZB_ZED_CONFIG();
     esp_err_t err;
     esp_zb_init(&zb_nwk_cfg);
@@ -389,22 +413,8 @@ void zigbee_main()
     esp_zb_set_primary_network_channel_set(ESP_ZB_PRIMARY_CHANNEL_MASK);
 
     ESP_ERROR_CHECK(esp_zb_start(true));
-    MenuItem items[] = {
-        {"StartTime", StartTime, 0, 24, 1, 0},
-        {"EndTime", EndTime, 0, 24, 1, 0},
-        {"WorkNight", WorkNight, 0, 1, 1, 0},
-        {"NightDispOn", NightDispOn, 0, 1, 1, 0},
-        {"freqZigbee", freqZigbee, 0, 180, 1, 0},
-        {"freqDisp", freqDisp, 0, 180, 1, 0},
-        {"cooler", cooler, 0, 1, 1, 0},
-        {"freqCooler", freqCooler, 0, 180, 1, 0},
-    };
-
-    menu_items = items;
-    menu_items_count = sizeof(items) / sizeof(MenuItem);
     esp_zb_stack_main_loop();
 }
-
 
 void HW_84()
 {
@@ -656,17 +666,18 @@ void LCD_MenuTask(void *param)
     while (true)
     {
 
-        if (Flags.MenuMod == 0 && Button_Longe_Click[5] == 1 &&Flags.LcdValue==0)
+        if (Flags.MenuMod == 0 && Button_Longe_Click[5] == 1 && Flags.LcdValue == 0)
         {
             Flags.MenuMod = 1;
             Flags.MenuUPD = 1;
             page = 0; // Сброс страницы при переключении режима
             Button_Longe_Click[5] = 0;
-            if(Flags.LCDStatus==0){
-                    LCD_backlightOn();
-                    LCD_toggleBacklight();
+            if (Flags.LCDStatus == 0)
+            {
+                LCD_backlightOn();
+                LCD_toggleBacklight();
             }
-             vTaskDelay(pdMS_TO_TICKS(100));
+            vTaskDelay(pdMS_TO_TICKS(100));
         }
         if (Flags.MenuMod == 1 && Button_Longe_Click[5] == 1)
         {
@@ -681,14 +692,18 @@ void LCD_MenuTask(void *param)
             LCD_clearScreen();
             LCD_setCursor(0, 2);
             LCD_writeStr("----SETING SAVE!----");
-             vTaskDelay(pdMS_TO_TICKS(2000));
+            vTaskDelay(pdMS_TO_TICKS(2000));
             LCD_clearScreen();
-            if(Flags.LCDStatus==0 && menu_items[3].value == 0 ){
-                    LCD_backlightOff();
-                    LCD_toggleBacklight();
+            if (Flags.LCDStatus == 0 && menu_items[3].value == 0)
+            {
+                LCD_backlightOff();
+                LCD_toggleBacklight();
             }
-            if(Flags.LCDStatus==0 && menu_items[3].value == 1 ){Flags.LCDStatus=1;}
-            Flags.TimeUPD=1;
+            if (Flags.LCDStatus == 0 && menu_items[3].value == 1)
+            {
+                Flags.LCDStatus = 1;
+            }
+            Flags.TimeUPD = 1;
             Button_Longe_Click[5] = 0;
             Flags.MenuMod = 0;
             page = 0;
@@ -806,13 +821,13 @@ void LCD_ValueTask()
             vTaskDelay(pdMS_TO_TICKS(2000));
             LCD_clearScreen();
         }
-        if ((zigb == 1 && menu_items[0].value <= meanings.Hour && menu_items[1].value >= meanings.Hour && Flags.MenuMod == 0) || (menu_items[2].value == 1 && menu_items[3].value == 1 && Flags.MenuMod == 0 &&zigb == 1))
+        if ((zigb == 1 && menu_items[0].value <= meanings.Hour && menu_items[1].value >= meanings.Hour && Flags.MenuMod == 0) || (menu_items[2].value == 1 && menu_items[3].value == 1 && Flags.MenuMod == 0 && zigb == 1))
         {
             Flags.LcdValue = 1;
-            temp=meanings.tempurature;
-            hum=meanings.humidity;
-            pres=meanings.pressure;
-            co2__=meanings.CO2_value;
+            temp = meanings.tempurature;
+            hum = meanings.humidity;
+            pres = meanings.pressure;
+            co2__ = meanings.CO2_value;
             LCD_clearScreen();
             print_number(co2__, 10, 0);
             LCD_setCursor(14, 0);
@@ -858,7 +873,7 @@ void LCD_ValueTask()
             vTaskDelay(pdMS_TO_TICKS(5000));
             LCD_clearScreen();
             Flags.LcdValue = 0;
-            Flags.TimeUPD=1;
+            Flags.TimeUPD = 1;
             vTaskDelay(pdMS_TO_TICKS(menu_items[5].value * 1000 - 100));
         }
 
@@ -870,32 +885,32 @@ void LCD_TimeTask()
 {
     vTaskDelay(pdMS_TO_TICKS(60000));
     vTaskDelay(pdMS_TO_TICKS(10000));
-    int hour_old=0, minute_old=0;
+    int hour_old = 0, minute_old = 0;
     while (1)
     {
-        if((menu_items[0].value <= meanings.Hour && menu_items[1].value >= meanings.Hour && Flags.LCDStatus==0 && Flags.MenuMod==0)|| (menu_items[3].value == 1 && Flags.LCDStatus==0&& Flags.MenuMod==0))
+        if ((menu_items[0].value <= meanings.Hour && menu_items[1].value >= meanings.Hour && Flags.LCDStatus == 0 && Flags.MenuMod == 0) || (menu_items[3].value == 1 && Flags.LCDStatus == 0 && Flags.MenuMod == 0))
         {
-             vTaskDelay(pdMS_TO_TICKS(500));
+            vTaskDelay(pdMS_TO_TICKS(500));
             LCD_backlightOn();
             LCD_toggleBacklight();
-             vTaskDelay(pdMS_TO_TICKS(500));
-            Flags.LCDStatus=1;
+            vTaskDelay(pdMS_TO_TICKS(500));
+            Flags.LCDStatus = 1;
             ESP_LOGI(TAG, "LCD_ON");
-            Flags.TimeUPD=1;
+            Flags.TimeUPD = 1;
         }
-        if(((menu_items[0].value > meanings.Hour )|| (menu_items[1].value < meanings.Hour)) && (Flags.LCDStatus==1  && menu_items[3].value == 0&& Flags.MenuMod==0) )
+        if (((menu_items[0].value > meanings.Hour) || (menu_items[1].value < meanings.Hour)) && (Flags.LCDStatus == 1 && menu_items[3].value == 0 && Flags.MenuMod == 0))
         {
-             vTaskDelay(pdMS_TO_TICKS(500));
+            vTaskDelay(pdMS_TO_TICKS(500));
             LCD_backlightOff();
             LCD_toggleBacklight();
-             vTaskDelay(pdMS_TO_TICKS(500));
-            Flags.LCDStatus=0;
+            vTaskDelay(pdMS_TO_TICKS(500));
+            Flags.LCDStatus = 0;
             ESP_LOGI(TAG, "LCD_off");
-            Flags.TimeUPD=0;
+            Flags.TimeUPD = 0;
         }
-        if (zigb == 1 && Flags.LCDStatus==1 && Flags.MenuMod==0&& Flags.LcdValue==0)
+        if (zigb == 1 && Flags.LCDStatus == 1 && Flags.MenuMod == 0 && Flags.LcdValue == 0)
         {
-            if ((hour_old != meanings.Hour ) || (minute_old != meanings.minute ) || (Flags.TimeUPD==1))
+            if ((hour_old != meanings.Hour) || (minute_old != meanings.minute) || (Flags.TimeUPD == 1))
             {
                 LCD_clearScreen();
                 if (meanings.Hour < 10)
@@ -917,12 +932,12 @@ void LCD_TimeTask()
                 {
                     print_number(meanings.minute, 14, 0);
                 }
-                hour_old=meanings.Hour;
-                minute_old=meanings.minute;
-                Flags.TimeUPD=0;
+                hour_old = meanings.Hour;
+                minute_old = meanings.minute;
+                Flags.TimeUPD = 0;
             }
         }
-         vTaskDelay(pdMS_TO_TICKS(100));
+        vTaskDelay(pdMS_TO_TICKS(100));
     }
 }
 esp_err_t bmx280_dev_init(bmx280_t **bmx280, i2c_master_bus_handle_t bus_handle)
@@ -983,7 +998,7 @@ void mhz_init()
 
 void tx_mhz()
 {
-    vTaskDelay(60000 / portTICK_PERIOD_MS);
+    vTaskDelay(pdMS_TO_TICKS(60000) );
     while (1)
     {
         int ret;
@@ -1045,17 +1060,16 @@ static void BUTTON_LONG_PRESS_HOLD_cb(void *arg, void *usr_data)
     Button_Longe_Click[i] = 1;
 }
 
-
 void update_attribute()
 {
 
     while (1)
     {
-        if (zigb == 0 && Flags.PTHFlag == 1 && Flags.Co2Flag == 1)
+        while(zigb == 0 && Flags.PTHFlag == 1 && Flags.Co2Flag == 1)
         {
-            xTaskCreate(zigbee_main, "Zigbee_main", 16384, NULL, 9, NULL);
+            xTaskCreateStatic(zigbee_main, "Zigbee_main", sizeof(xStack_Zigbee), NULL, 9, xStack_Zigbee, &xTaskBuffer_Zigbee);
             zigb = 1;
-        }
+        } 
         if (zigb == 1)
         {
             int16_t temp_ = zb_temperature_to_s16(meanings.tempurature);
@@ -1064,7 +1078,7 @@ void update_attribute()
             float co2_ = zb_co2_to_s16(meanings.CO2_value);
             ESP_LOGI(TAG, "CO2: %.10f  ", co2_);
             ESP_LOGI(TAG, "HUMIDITY: %u  ", hum_);
-            if (Flags.PTHFlag == 1 && ((menu_items[2].value == 1) || (menu_items[0].value <= meanings.Hour && menu_items[1].value >= meanings.Hour) ) )
+            if (Flags.PTHFlag == 1 && ((menu_items[2].value == 1) || (menu_items[0].value <= meanings.Hour && menu_items[1].value >= meanings.Hour)))
             {
                 esp_zb_zcl_status_t state_tmp = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_TEMP_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_TEMP_MEASUREMENT_VALUE_ID, &temp_, false);
                 ESP_LOGI(TAG, "Temp status: 0x%X", state_tmp);
@@ -1077,7 +1091,7 @@ void update_attribute()
                 Flags.PTHFlag = 0;
             }
 
-            if (Flags.Co2Flag == 1 && ((menu_items[2].value == 1) || (menu_items[0].value <= meanings.Hour && menu_items[1].value >= meanings.Hour) ))
+            if (Flags.Co2Flag == 1 && ((menu_items[2].value == 1) || (menu_items[0].value <= meanings.Hour && menu_items[1].value >= meanings.Hour)))
             {
                 esp_zb_zcl_status_t state_CO2 = esp_zb_zcl_set_attribute_val(HA_ESP_SENSOR_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_CARBON_DIOXIDE_MEASUREMENT_MEASURED_VALUE_ID, &co2_, false);
                 ESP_LOGI(TAG, "CO2 status: 0x%X", state_CO2);
@@ -1123,14 +1137,14 @@ void app_main(void)
     }
     HW_84_config.bus = &i2c_bus;
 #endif
-   LCD_init(LCD_ADDR, ESP_I2C_SDA, ESP_I2C_SCL, LCD_COLS, LCD_ROWS, i2c_bus);
+    LCD_init(LCD_ADDR, ESP_I2C_SDA, ESP_I2C_SCL, LCD_COLS, LCD_ROWS, i2c_bus);
 
     ESP_ERROR_CHECK(bmx280_dev_init(&bmx280, i2c_bus));
     ESP_ERROR_CHECK(bmx280_setMode(bmx280, BMX280_MODE_CYCLE));
 
     mhz_init();
-    Flags.LCDStatus=1;
-    Flags.MenuMod=0;
+    Flags.LCDStatus = 1;
+    Flags.MenuMod = 0;
     button_config_t gpio_btn_UP_cfg = {
         .type = BUTTON_TYPE_GPIO,
         .long_press_time = CONFIG_BUTTON_LONG_PRESS_TIME_MS,
@@ -1210,6 +1224,7 @@ void app_main(void)
     freqDisp = read_nvs_int("freqDisp");
     cooler = read_nvs_int("cooler");
     freqCooler = read_nvs_int("freqCooler");
+    // Инициализация массива элементов меню
     MenuItem items[] = {
         {"StartTime", StartTime, 0, 24, 1, 0},
         {"EndTime", EndTime, 0, 24, 1, 0},
@@ -1221,8 +1236,13 @@ void app_main(void)
         {"freqCooler", freqCooler, 0, 180, 1, 0},
     };
 
-    menu_items = items;
     menu_items_count = sizeof(items) / sizeof(MenuItem);
+
+    // Копируем данные из локального массива в глобальный
+    for (int i = 0; i < menu_items_count; i++)
+    {
+        menu_items[i] = items[i];
+    }
     esp_zb_set_trace_level_mask(ESP_ZB_TRACE_LEVEL_DEBUG, ESP_ZB_TRACE_SUBSYSTEM_ZBDIRECT);
 
     LCD_createCustomChar(0, customChar0);
@@ -1234,13 +1254,15 @@ void app_main(void)
     LCD_createCustomChar(6, customChar6);
     LCD_createCustomChar(7, customChar7);
 
-    xTaskCreate( LCD_TimeTask, "LCDTime", 2048, NULL, 3, NULL);
-    xTaskCreate(LCD_MenuTask, "LCDMenu", 2048, NULL, 2, NULL);
-    xTaskCreate(LCD_ValueTask, "LCDValue", 2048, NULL, 2, NULL);
-    xTaskCreate(HW_84, "HW_84", 8192, NULL, 3, NULL);
-    xTaskCreate(bmp280, "BME280", 8192, NULL, 4, NULL);
-    xTaskCreate(tx_mhz, "tx_mhz", 8192, NULL, 5, NULL);
-    xTaskCreate(rx_mhz, "rx_mhz", 8192, NULL, 6, NULL);
-   xTaskCreate(print_data, "data", 8192, NULL, 7, NULL);
-    xTaskCreate(update_attribute, "Update_attribute_value", 8192, NULL, 8, NULL);
+    
+    xTaskCreateStatic(LCD_TimeTask, "LCDTime", sizeof(xStack_LCDTime)/sizeof(StackType_t), NULL, 3, xStack_LCDTime, &xTaskBuffer_LCDTime);
+    xTaskCreateStatic(LCD_MenuTask, "LCDMenu", sizeof(xStack_LCDMenu)/sizeof(StackType_t), NULL, 2, xStack_LCDMenu, &xTaskBuffer_LCDMenu);
+    xTaskCreateStatic(LCD_ValueTask, "LCDValue", sizeof(xStack_LCDValue)/sizeof(StackType_t), NULL, 2, xStack_LCDValue, &xTaskBuffer_LCDValue);
+    xTaskCreateStatic(HW_84, "HW_84", sizeof(xStack_HW84)/sizeof(StackType_t), NULL, 3, xStack_HW84, &xTaskBuffer_HW84);
+    xTaskCreateStatic(bmp280, "BME280", sizeof(xStack_BMP280)/sizeof(StackType_t), NULL, 4, xStack_BMP280, &xTaskBuffer_BMP280);
+    xTaskCreateStatic(tx_mhz, "tx_mhz", sizeof(xStack_TxMHZ)/sizeof(StackType_t), NULL, 5, xStack_TxMHZ, &xTaskBuffer_TxMHZ);
+    xTaskCreateStatic(rx_mhz, "rx_mhz", sizeof(xStack_RxMHZ)/sizeof(StackType_t), NULL, 6, xStack_RxMHZ, &xTaskBuffer_RxMHZ);
+    xTaskCreateStatic(update_attribute, "Update_attribute", sizeof(xStack_UpdateAttr)/sizeof(StackType_t), NULL, 8, xStack_UpdateAttr, &xTaskBuffer_UpdateAttr);
 }
+
+
