@@ -64,9 +64,7 @@
 
 static const char *TAG_K_ZIGBEE_ED = "K_ZIGBEE_ED";
 
-// #if !defined ZB_ED_ROLE
-// #error Define ZB_ED_ROLE in idf.py menuconfig to compile sensor (End Device) source code.
-// #endif
+
 
 static const char *TAG = "ESP_ZB_TEMP_SENSOR";
 static i2c_master_bus_handle_t i2c_bus;
@@ -91,6 +89,7 @@ struct flags
     bool LCDStatus;
     bool Start;
     bool TimeUPD;
+    bool cul;
 };
 
 typedef struct
@@ -115,8 +114,8 @@ bool Button_Longe_Click[5];
 #define TXD_PIN (GPIO_NUM_5)
 #define RXD_PIN (GPIO_NUM_4)
 static const int RX_BUF_SIZE = 1024;
- char CO2req[] = {0xFF, 0x01, 0x86, 0x00, 0x00, 0x00, 0x00, 0x0, 0x79};
-//char CO2req[] = {0xFF, 0x01, 0x79, 0xA0, 0x00, 0x00, 0x00, 0x0, 0x79};
+char CO2req[] = {0xFF, 0x01, 0x86, 0x00, 0x00, 0x00, 0x00, 0x0, 0x79};
+// char CO2req[] = {0xFF, 0x01, 0x79, 0xA0, 0x00, 0x00, 0x00, 0x0, 0x79};
 
 #define NUM_TASKS 8
 StaticTask_t xTaskBuffer_Zigbee;
@@ -128,9 +127,10 @@ StaticTask_t xTaskBuffer_BMP280;
 StaticTask_t xTaskBuffer_TxMHZ;
 StaticTask_t xTaskBuffer_RxMHZ;
 StaticTask_t xTaskBuffer_UpdateAttr;
+StaticTask_t xTaskBuffer_CULLER;
 
 // Выделяем память под стеки для каждой задачи
-StackType_t xStack_Zigbee[8192];       // Для Zigbee (больше памяти)
+StackType_t xStack_Zigbee[8192]; // Для Zigbee (больше памяти)
 StackType_t xStack_LCDTime[2048];
 StackType_t xStack_LCDMenu[2048];
 StackType_t xStack_LCDValue[2048];
@@ -139,6 +139,8 @@ StackType_t xStack_BMP280[4096];
 StackType_t xStack_TxMHZ[4096];
 StackType_t xStack_RxMHZ[4096];
 StackType_t xStack_UpdateAttr[4096];
+StackType_t xStack_CULLER[2048];
+
 
 static void bdb_start_top_level_commissioning_cb(uint8_t mode_mask)
 {
@@ -310,7 +312,6 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
         ESP_LOGI(TAG, "ZDO signal: %s (0x%x), status: %s", esp_zb_zdo_signal_to_string(sig_type), sig_type,
                  esp_err_to_name(err_status));
         break;
-        
     }
 }
 
@@ -382,7 +383,6 @@ static esp_zb_ep_list_t *custom_ep_list_()
 
 void zigbee_main()
 {
-    
     esp_zb_cfg_t zb_nwk_cfg = ESP_ZB_ZED_CONFIG();
     esp_err_t err;
     esp_zb_init(&zb_nwk_cfg);
@@ -865,7 +865,7 @@ void LCD_ValueTask()
             vTaskDelay(pdMS_TO_TICKS(5000));
 
             LCD_clearScreen();
-            print_number(pres, 7, 0);
+            print_number((int)(pres * 7.501), 7, 0);
             LCD_setCursor(11, 0);
             LCD_writeStr("pressure");
             LCD_setCursor(11, 1);
@@ -940,6 +940,27 @@ void LCD_TimeTask()
         vTaskDelay(pdMS_TO_TICKS(100));
     }
 }
+
+void CULLER_TASK()
+{
+    while (1)
+    {
+        if ( menu_items[6].value == 1)
+        {
+            Flags.cul = ! Flags.cul;
+            gpio_set_level(CULER_GPIO, Flags.cul);
+        }
+
+
+        if (menu_items[6].value == 0 && Flags.cul == 1)
+        {
+            Flags.cul = 0;
+            gpio_set_level(CULER_GPIO, 0);
+        }
+        vTaskDelay(pdMS_TO_TICKS(menu_items[7].value*1000));
+    }
+}
+
 esp_err_t bmx280_dev_init(bmx280_t **bmx280, i2c_master_bus_handle_t bus_handle)
 {
     *bmx280 = bmx280_create_master(bus_handle);
@@ -998,7 +1019,7 @@ void mhz_init()
 
 void tx_mhz()
 {
-    vTaskDelay(pdMS_TO_TICKS(60000) );
+    vTaskDelay(pdMS_TO_TICKS(60000));
     while (1)
     {
         int ret;
@@ -1065,11 +1086,11 @@ void update_attribute()
 
     while (1)
     {
-        while(zigb == 0 && Flags.PTHFlag == 1 && Flags.Co2Flag == 1)
+        while (zigb == 0 && Flags.PTHFlag == 1 && Flags.Co2Flag == 1)
         {
             xTaskCreateStatic(zigbee_main, "Zigbee_main", sizeof(xStack_Zigbee), NULL, 9, xStack_Zigbee, &xTaskBuffer_Zigbee);
             zigb = 1;
-        } 
+        }
         if (zigb == 1)
         {
             int16_t temp_ = zb_temperature_to_s16(meanings.tempurature);
@@ -1216,6 +1237,8 @@ void app_main(void)
     iot_button_register_cb(gpio_btn_RHT, BUTTON_LONG_PRESS_HOLD, BUTTON_LONG_PRESS_HOLD_cb, 4);
     iot_button_register_cb(gpio_btn_MID, BUTTON_LONG_PRESS_START, BUTTON_LONG_PRESS_HOLD_cb, 5);
 
+     gpio_set_direction(CULER_GPIO, GPIO_MODE_OUTPUT);
+
     StartTime = read_nvs_int("StartTime");
     EndTime = read_nvs_int("EndTime");
     WorkNight = read_nvs_int("WorkNight");
@@ -1254,15 +1277,13 @@ void app_main(void)
     LCD_createCustomChar(6, customChar6);
     LCD_createCustomChar(7, customChar7);
 
-      xTaskCreateStatic(CULLER_TASK, "Culler", sizeof(xStack_CULLER) / sizeof(StackType_t), NULL, 1, xStack_CULLER, &xTaskBuffer_CULLER);
-    xTaskCreateStatic(LCD_TimeTask, "LCDTime", sizeof(xStack_LCDTime)/sizeof(StackType_t), NULL, 3, xStack_LCDTime, &xTaskBuffer_LCDTime);
-    xTaskCreateStatic(LCD_MenuTask, "LCDMenu", sizeof(xStack_LCDMenu)/sizeof(StackType_t), NULL, 2, xStack_LCDMenu, &xTaskBuffer_LCDMenu);
-    xTaskCreateStatic(LCD_ValueTask, "LCDValue", sizeof(xStack_LCDValue)/sizeof(StackType_t), NULL, 2, xStack_LCDValue, &xTaskBuffer_LCDValue);
-    xTaskCreateStatic(HW_84, "HW_84", sizeof(xStack_HW84)/sizeof(StackType_t), NULL, 3, xStack_HW84, &xTaskBuffer_HW84);
-    xTaskCreateStatic(bmp280, "BME280", sizeof(xStack_BMP280)/sizeof(StackType_t), NULL, 4, xStack_BMP280, &xTaskBuffer_BMP280);
-    xTaskCreateStatic(tx_mhz, "tx_mhz", sizeof(xStack_TxMHZ)/sizeof(StackType_t), NULL, 5, xStack_TxMHZ, &xTaskBuffer_TxMHZ);
-    xTaskCreateStatic(rx_mhz, "rx_mhz", sizeof(xStack_RxMHZ)/sizeof(StackType_t), NULL, 6, xStack_RxMHZ, &xTaskBuffer_RxMHZ);
-    xTaskCreateStatic(update_attribute, "Update_attribute", sizeof(xStack_UpdateAttr)/sizeof(StackType_t), NULL, 8, xStack_UpdateAttr, &xTaskBuffer_UpdateAttr);
+     xTaskCreateStatic(CULLER_TASK, "Culler", sizeof(xStack_CULLER) / sizeof(StackType_t), NULL, 1, xStack_CULLER, &xTaskBuffer_CULLER);
+    xTaskCreateStatic(LCD_TimeTask, "LCDTime", sizeof(xStack_LCDTime) / sizeof(StackType_t), NULL, 3, xStack_LCDTime, &xTaskBuffer_LCDTime);
+    xTaskCreateStatic(LCD_MenuTask, "LCDMenu", sizeof(xStack_LCDMenu) / sizeof(StackType_t), NULL, 2, xStack_LCDMenu, &xTaskBuffer_LCDMenu);
+    xTaskCreateStatic(LCD_ValueTask, "LCDValue", sizeof(xStack_LCDValue) / sizeof(StackType_t), NULL, 2, xStack_LCDValue, &xTaskBuffer_LCDValue);
+    xTaskCreateStatic(HW_84, "HW_84", sizeof(xStack_HW84) / sizeof(StackType_t), NULL, 3, xStack_HW84, &xTaskBuffer_HW84);
+    xTaskCreateStatic(bmp280, "BME280", sizeof(xStack_BMP280) / sizeof(StackType_t), NULL, 4, xStack_BMP280, &xTaskBuffer_BMP280);
+    xTaskCreateStatic(tx_mhz, "tx_mhz", sizeof(xStack_TxMHZ) / sizeof(StackType_t), NULL, 5, xStack_TxMHZ, &xTaskBuffer_TxMHZ);
+    xTaskCreateStatic(rx_mhz, "rx_mhz", sizeof(xStack_RxMHZ) / sizeof(StackType_t), NULL, 6, xStack_RxMHZ, &xTaskBuffer_RxMHZ);
+    xTaskCreateStatic(update_attribute, "Update_attribute", sizeof(xStack_UpdateAttr) / sizeof(StackType_t), NULL, 8, xStack_UpdateAttr, &xTaskBuffer_UpdateAttr);
 }
-
-
