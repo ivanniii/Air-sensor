@@ -1254,7 +1254,7 @@ void app_main(void)
     LCD_createCustomChar(6, customChar6);
     LCD_createCustomChar(7, customChar7);
 
-    
+      xTaskCreateStatic(CULLER_TASK, "Culler", sizeof(xStack_CULLER) / sizeof(StackType_t), NULL, 1, xStack_CULLER, &xTaskBuffer_CULLER);
     xTaskCreateStatic(LCD_TimeTask, "LCDTime", sizeof(xStack_LCDTime)/sizeof(StackType_t), NULL, 3, xStack_LCDTime, &xTaskBuffer_LCDTime);
     xTaskCreateStatic(LCD_MenuTask, "LCDMenu", sizeof(xStack_LCDMenu)/sizeof(StackType_t), NULL, 2, xStack_LCDMenu, &xTaskBuffer_LCDMenu);
     xTaskCreateStatic(LCD_ValueTask, "LCDValue", sizeof(xStack_LCDValue)/sizeof(StackType_t), NULL, 2, xStack_LCDValue, &xTaskBuffer_LCDValue);
